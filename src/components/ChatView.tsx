@@ -12,6 +12,7 @@ interface Props {
   keys: Record<string, boolean>;
   models: Record<string, ModelsState>;
   streaming: boolean;
+  agent: boolean;
   sendWithEnter: boolean;
   onLoadModels: (providerId: string, force?: boolean) => void;
   onChangeModel: (providerId: string, model: string) => void;
@@ -21,6 +22,7 @@ interface Props {
   onSend: (text: string) => void;
   onStop: () => void;
   onRegenerate: () => void;
+  onToggleAgent: () => void;
 }
 
 const SUGGESTIONS = [
@@ -36,6 +38,7 @@ export function ChatView({
   keys,
   models,
   streaming,
+  agent,
   sendWithEnter,
   onLoadModels,
   onChangeModel,
@@ -45,6 +48,7 @@ export function ChatView({
   onSend,
   onStop,
   onRegenerate,
+  onToggleAgent,
 }: Props) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);

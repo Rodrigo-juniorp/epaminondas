@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Epaminondas",
+  "version": "1.0.0",
+  "description": "Hub de IA para o navegador: converse com a IA, resuma páginas e deixe a IA agir na aba atual. Usa o app Epaminondas rodando no seu computador.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage", "activeTab", "scripting", "sidePanel"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Epaminondas",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -242,6 +242,15 @@ function safeJson(text) {
   }
 }
 
+function normalizeArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args || {};
+  const keys = Object.keys(args);
+  if (keys.length === 1 && keys[0] === "" && args[""] && typeof args[""] === "object") {
+    return args[""];
+  }
+  return args;
+}
+
 // ---------------------------------------------------------------------------
 // Streaming por família de API
 // ---------------------------------------------------------------------------
@@ -567,10 +576,237 @@ async function stream({ providerId, model, messages, system, temperature, maxTok
   return { usage };
 }
 
+// ---------------------------------------------------------------------------
+// Chamada única (sem streaming) com suporte a ferramentas — usada pelo agente.
+// ---------------------------------------------------------------------------
+
+function toOpenAITools(tools) {
+  return (tools || []).map((t) => ({
+    type: "function",
+    function: { name: t.name, description: t.description, parameters: t.parameters || { type: "object", properties: {} } },
+  }));
+}
+
+function toAnthropicTools(tools) {
+  return (tools || []).map((t) => ({
+    name: t.name,
+    description: t.description,
+    input_schema: t.parameters || { type: "object", properties: {} },
+  }));
+}
+
+function toGeminiTools(tools) {
+  return [{ functionDeclarations: (tools || []).map((t) => ({
+    name: t.name,
+    description: t.description,
+    parameters: t.parameters || { type: "object", properties: {} },
+  })) }];
+}
+
+// Converte mensagens no formato OpenAI (interno) para o formato de cada provedor.
+function toAnthropicMessages(messages) {
+  const out = [];
+  for (const m of messages || []) {
+    if (m.role === "system") continue;
+    if (m.role === "tool") {
+      // anexa como tool_result no último user turn (ou cria um novo)
+      const last = out[out.length - 1];
+      const block = { type: "tool_result", tool_use_id: m.tool_call_id, content: m.content };
+      if (last && last.role === "user" && Array.isArray(last.content)) {
+        last.content.push(block);
+      } else {
+        out.push({ role: "user", content: [block] });
+      }
+      continue;
+    }
+    if (m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      const content = [];
+      if (m.content) content.push({ type: "text", text: m.content });
+      for (const tc of m.tool_calls) {
+        content.push({ type: "tool_use", id: tc.id, name: tc.function.name, input: safeJson(tc.function.arguments) || {} });
+      }
+      out.push({ role: "assistant", content });
+      continue;
+    }
+    out.push({ role: m.role === "assistant" ? "assistant" : "user", content: m.content || "" });
+  }
+  // Garante alternância user/assistant (Anthropic exige).
+  const merged = [];
+  for (const m of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === m.role) {
+      // concatena
+      const a = Array.isArray(last.content) ? last.content : [{ type: "text", text: last.content }];
+      const b = Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }];
+      last.content = a.concat(b);
+    } else {
+      merged.push({ ...m });
+    }
+  }
+  return merged;
+}
+
+function toGeminiContents(messages) {
+  const out = [];
+  for (const m of messages || []) {
+    if (m.role === "system") continue;
+    if (m.role === "tool") {
+      out.push({ role: "user", parts: [{ functionResponse: { name: m.tool_name || "tool", response: { result: m.content } } }] });
+      continue;
+    }
+    if (m.role === "assistant" && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      const parts = [];
+      if (m.content) parts.push({ text: m.content });
+      for (const tc of m.tool_calls) {
+        parts.push({ functionCall: { name: tc.function.name, args: safeJson(tc.function.arguments) || {} } });
+      }
+      out.push({ role: "model", parts });
+      continue;
+    }
+    out.push({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content || "" }] });
+  }
+  return out;
+}
+
+async function complete({ providerId, model, messages, system, temperature, maxTokens, tools, config, signal }) {
+  const provider = getProvider(providerId);
+  const key = config.keys ? config.keys[providerId] : config.key;
+  if (provider.requiresKey && !key) {
+    return { ok: false, text: "", toolCalls: [], error: `Falta a chave do ${provider.name}.` };
+  }
+  if (!model) return { ok: false, text: "", toolCalls: [], error: "Escolha um modelo antes de enviar." };
+
+  const ctrl = signal || null;
+  const temp = typeof temperature === "number" ? Math.min(2, Math.max(0, temperature)) : 0.7;
+
+  try {
+    if (provider.kind === "openai") {
+      const baseUrl = resolveBaseUrl(provider, config);
+      const body = {
+        model,
+        messages: [
+          ...(system ? [{ role: "system", content: system }] : []),
+          ...(messages || []).map((m) => {
+            if (m.role === "assistant" && Array.isArray(m.tool_calls)) {
+              return { role: "assistant", content: m.content || null, tool_calls: m.tool_calls };
+            }
+            if (m.role === "tool") {
+              return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+            }
+            return { role: m.role, content: m.content };
+          }),
+        ],
+        temperature: temp,
+        stream: false,
+      };
+      if (maxTokens) body.max_tokens = maxTokens;
+      if (tools && tools.length) {
+        body.tools = toOpenAITools(tools);
+        body.tool_choice = "auto";
+      }
+      const headers = { "Content-Type": "application/json", ...(provider.extraHeaders || {}) };
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const res = await fetch(`${baseUrl}/chat/completions`, { method: "POST", headers, body: JSON.stringify(body), signal: ctrl });
+      await assertOk(res, provider);
+      const json = await res.json();
+      const msg = json.choices?.[0]?.message || {};
+      const toolCalls = (msg.tool_calls || []).map((tc) => ({
+        id: tc.id,
+        name: tc.function?.name,
+        args: normalizeArgs(safeJson(tc.function?.arguments)),
+      }));
+      return {
+        ok: true,
+        text: msg.content || "",
+        toolCalls,
+        finishReason: json.choices?.[0]?.finish_reason,
+        usage: { input: json.usage?.prompt_tokens ?? null, output: json.usage?.completion_tokens ?? null },
+      };
+    }
+
+    if (provider.kind === "anthropic") {
+      const baseUrl = resolveBaseUrl(provider, config);
+      const body = {
+        model,
+        max_tokens: maxTokens || 4096,
+        temperature: temp,
+        messages: toAnthropicMessages(messages || []),
+      };
+      if (system) body.system = system;
+      if (tools && tools.length) body.tools = toAnthropicTools(tools);
+      const res = await fetch(`${baseUrl}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+        body: JSON.stringify(body),
+        signal: ctrl,
+      });
+      await assertOk(res, provider);
+      const json = await res.json();
+      const content = Array.isArray(json.content) ? json.content : [];
+      const text = content.filter((b) => b.type === "text").map((b) => b.text).join("");
+      const toolCalls = content.filter((b) => b.type === "tool_use").map((b) => ({
+        id: b.id,
+        name: b.name,
+        args: normalizeArgs(b.input),
+      }));
+      return {
+        ok: true,
+        text,
+        toolCalls,
+        finishReason: json.stop_reason,
+        usage: { input: json.usage?.input_tokens ?? null, output: json.usage?.output_tokens ?? null },
+      };
+    }
+
+    if (provider.kind === "gemini") {
+      const baseUrl = resolveBaseUrl(provider, config);
+      const modelId = encodeURIComponent(model.replace(/^models\//, ""));
+      const body = {
+        contents: toGeminiContents(messages || []),
+        generationConfig: { temperature: temp },
+      };
+      if (system) body.systemInstruction = { parts: [{ text: system }] };
+      if (maxTokens) body.generationConfig.maxOutputTokens = maxTokens;
+      if (tools && tools.length) body.tools = toGeminiTools(tools);
+      const res = await fetch(`${baseUrl}/models/${modelId}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify(body),
+        signal: ctrl,
+      });
+      await assertOk(res, provider);
+      const json = await res.json();
+      const parts = json.candidates?.[0]?.content?.parts || [];
+      const text = parts.filter((p) => p.text).map((p) => p.text).join("");
+      const toolCalls = parts.filter((p) => p.functionCall).map((p, i) => ({
+        id: `gemini_${i}_${Date.now()}`,
+        name: p.functionCall.name,
+        args: normalizeArgs(p.functionCall.args),
+      }));
+      return {
+        ok: true,
+        text,
+        toolCalls,
+        finishReason: json.candidates?.[0]?.finishReason,
+        usage: {
+          input: json.usageMetadata?.promptTokenCount ?? null,
+          output: json.usageMetadata?.candidatesTokenCount ?? null,
+        },
+      };
+    }
+
+    return { ok: false, text: "", toolCalls: [], error: `Sem suporte a ferramentas para ${provider.name}.` };
+  } catch (err) {
+    if (err.name === "AbortError") return { ok: false, text: "", toolCalls: [], error: "Cancelado." };
+    return { ok: false, text: "", toolCalls: [], error: err.message || describeNetworkError(err, provider) };
+  }
+}
+
 module.exports = {
   listProviders,
   listModels,
   stream,
+  complete,
   PROVIDERS,
   REQUEST_TIMEOUT_MS,
 };

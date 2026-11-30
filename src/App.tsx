@@ -20,7 +20,8 @@ import { ChatView } from "./components/ChatView";
 import { Compare } from "./components/Compare";
 import { SettingsPanel } from "./components/Settings";
 import { BrandMark } from "./components/BrandMark";
-import { Layers, Menu, Settings as SettingsIcon } from "./components/Icons";
+import { ApprovalModal } from "./components/ApprovalModal";
+import { Layers, Menu, Settings as SettingsIcon, Sparkles } from "./components/Icons";
 
 function pickProvider(settings: PublicSettings, prefs: Prefs): string {
   const keyed = settings.providers.filter((p) => p.requiresKey && settings.keys[p.id]).map((p) => p.id);
@@ -50,6 +51,13 @@ export function App() {
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const [streamingConvs, setStreamingConvs] = useState<string[]>([]);
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "bad" } | null>(null);
+  const [approval, setApproval] = useState<{
+    requestId: string;
+    toolCallId: string;
+    name: string;
+    args: Record<string, unknown>;
+    description: string;
+  } | null>(null);
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -234,6 +242,7 @@ export function App() {
       flushDeltas();
 
       if (event.type === "done") {
+        setApproval((prev) => (prev?.requestId === event.requestId ? null : prev));
         clearStream(event.requestId, route.convId);
         patchMessage(route.convId, route.msgId, (msg) => ({
           ...msg,
@@ -243,6 +252,7 @@ export function App() {
           error: undefined,
         }));
       } else if (event.type === "error") {
+        setApproval((prev) => (prev?.requestId === event.requestId ? null : prev));
         clearStream(event.requestId, route.convId);
         patchMessage(route.convId, route.msgId, (msg) => ({
           ...msg,
@@ -250,8 +260,25 @@ export function App() {
           error: event.message,
         }));
       } else if (event.type === "aborted") {
+        setApproval((prev) => (prev?.requestId === event.requestId ? null : prev));
         clearStream(event.requestId, route.convId);
         patchMessage(route.convId, route.msgId, (msg) => ({ ...msg, status: "aborted" }));
+      } else if (event.type === "tool_call") {
+        patchMessage(route.convId, route.msgId, (msg) => ({
+          ...msg,
+          toolCalls: [...(msg.toolCalls ?? []), { id: event.id, name: event.name, args: event.args, status: "running" }],
+        }));
+      } else if (event.type === "tool_result") {
+        patchMessage(route.convId, route.msgId, (msg) => ({
+          ...msg,
+          toolCalls: (msg.toolCalls ?? []).map((tc) =>
+            tc.id === event.id
+              ? { ...tc, status: event.ok ? "done" : "error", result: { ok: event.ok, output: event.output, error: event.error } }
+              : tc,
+          ),
+        }));
+      } else if (event.type === "approval") {
+        setApproval({ requestId: event.requestId, toolCallId: event.id, name: event.name, args: event.args, description: event.description });
       }
     });
     return () => {
@@ -318,6 +345,7 @@ export function App() {
           messages: payloadMessages,
           system: conv.system,
           temperature: conv.temperature,
+          agent: conv.agent,
         });
       } catch (err) {
         clearStream(requestId, convId);
@@ -363,7 +391,28 @@ export function App() {
 
   const stop = useCallback((convId: string) => {
     const requestId = activeByConv.current.get(convId);
-    if (requestId) void window.epaminondas?.abortChat(requestId);
+    if (requestId) {
+      setApproval((prev) => (prev?.requestId === requestId ? null : prev));
+      void window.epaminondas?.abortChat(requestId);
+    }
+  }, []);
+
+  const decideApproval = useCallback(async (approved: boolean) => {
+    if (!approval) return;
+    const { requestId, toolCallId } = approval;
+    setApproval(null);
+    try {
+      await window.epaminondas?.approveTool(requestId, toolCallId, approved);
+    } catch {
+      /* ignore */
+    }
+  }, [approval]);
+
+  const toggleAgent = useCallback((convId: string) => {
+    setState((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) => (c.id === convId ? { ...c, agent: !c.agent } : c)),
+    }));
   }, []);
 
   // -------------------------------------------------------------------------
@@ -513,6 +562,7 @@ export function App() {
         model,
         system: "",
         temperature: 0.7,
+        agent: false,
         messages: [
           { id: uid(), role: "user", content: prompt, createdAt: now },
           {
@@ -602,6 +652,16 @@ export function App() {
           </div>
 
           <div className="topbar-actions">
+            {view === "chat" && activeConversation && (
+              <button
+                type="button"
+                className={`ghost-btn ${activeConversation.agent ? "active" : ""}`}
+                onClick={() => toggleAgent(activeConversation.id)}
+                title={activeConversation.agent ? "Modo agente ativo" : "Ativar modo agente"}
+              >
+                <Sparkles size={14} /> Agente
+              </button>
+            )}
             <div className="view-switch">
               <button
                 type="button"
@@ -632,6 +692,7 @@ export function App() {
             keys={settings.keys}
             models={models}
             streaming={streamingConvs.includes(activeConversation.id)}
+            agent={activeConversation.agent}
             sendWithEnter={state.prefs.sendWithEnter}
             onLoadModels={loadModels}
             onChangeModel={(providerId, model) => changeModel(activeConversation.id, providerId, model)}
@@ -641,6 +702,7 @@ export function App() {
             onSend={(text) => sendMessage(activeConversation.id, text)}
             onStop={() => stop(activeConversation.id)}
             onRegenerate={() => regenerate(activeConversation.id)}
+            onToggleAgent={() => toggleAgent(activeConversation.id)}
           />
         ) : view === "chat" ? (
           <div className="boot">
@@ -681,6 +743,15 @@ export function App() {
           {toast.text}
         </div>
       )}
+
+      <ApprovalModal
+        open={approval !== null}
+        name={approval?.name ?? ""}
+        description={approval?.description ?? ""}
+        args={approval?.args ?? {}}
+        onApprove={() => void decideApproval(true)}
+        onReject={() => void decideApproval(false)}
+      />
     </div>
   );
 }

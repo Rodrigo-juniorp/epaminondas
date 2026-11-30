@@ -98,6 +98,37 @@ Cada provedor aceita um **endereço de API alternativo** (em “Endereço da API
 | `Ctrl+,` | Abrir configurações |
 | `Esc` | Fechar menus e janelas |
 
+## Modo agente (a IA controla o PC)
+
+Ative o botão **Agente** na barra superior de uma conversa. No modo agente, a IA tem acesso a ferramentas para:
+
+- Executar comandos no terminal (`run_command`)
+- Ler, criar e editar arquivos (`read_file`, `write_file`, `list_directory`)
+- Abrir aplicativos e URLs (`open_app`, `open_url`)
+- Enviar teclas para a janela ativa (`send_keys`)
+- Consultar informações do sistema (`get_system_info`)
+
+Ações perigosas (comandos, escrita de arquivo, abrir apps, teclas) **sempre pedem confirmação** antes de executar — você vê exatamente o que será feito e aprova ou cancela. O histórico de chamadas aparece na própria mensagem, com saída e status.
+
+> Dica: use um modelo com bom suporte a ferramentas (GPT-4.1, Claude, Llama 3.3, etc.). Modelos pequenos podem não chamar as ferramentas corretamente.
+
+## Extensão do Chrome
+
+A pasta `extension/` contém uma extensão (Manifest V3) que traz o Epaminondas para o navegador:
+
+- Painel lateral de chat em qualquer página
+- Botão “Resumir esta página” e “Explicar seleção”
+- Status de conexão com o app local
+
+### Como instalar
+
+1. Abra o Epaminondas no desktop (ele precisa estar rodando para a extensão funcionar — ela fala com `http://127.0.0.1:47821`).
+2. No Chrome, abra `chrome://extensions` e ative o **Modo do desenvolvedor** (canto superior direito).
+3. Clique em **Carregar sem compactação** e selecione a pasta `extension/` do projeto.
+4. Clique no ícone do Epaminondas na barra do Chrome para abrir o painel.
+
+A extensão usa as chaves já configuradas no app — não é preciso colar chave nenhuma no navegador.
+
 ## Como a segurança foi montada
 
 - **Processo principal apenas.** Todas as chamadas HTTP saem do processo principal do Electron. O renderer não tem `fetch` liberado: o `Content-Security-Policy` bloqueia conexões (`connect-src 'none'`).

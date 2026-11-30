@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("epaminondas", {
   listModels: (providerId) => ipcRenderer.invoke("models:list", { providerId }),
   startChat: (payload) => ipcRenderer.invoke("chat:start", payload),
   abortChat: (requestId) => ipcRenderer.invoke("chat:abort", { requestId }),
+  approveTool: (requestId, toolCallId, approved) => ipcRenderer.invoke("chat:approve", { requestId, toolCallId, approved }),
   onChatEvent: listen,
   openExternal: (url) => ipcRenderer.invoke("shell:open", { url }),
   copyText: (text) => ipcRenderer.invoke("clipboard:write", { text }),

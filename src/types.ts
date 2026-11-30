@@ -1,9 +1,17 @@
-export type MessageRole = "user" | "assistant";
+export type MessageRole = "user" | "assistant" | "tool";
 export type MessageStatus = "streaming" | "done" | "error" | "aborted";
 
 export interface Usage {
   input?: number | null;
   output?: number | null;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  result?: { ok: boolean; output?: string; error?: string };
+  status: "pending" | "running" | "done" | "error" | "cancelled";
 }
 
 export interface Msg {
@@ -17,6 +25,9 @@ export interface Msg {
   error?: string;
   usage?: Usage;
   elapsedMs?: number;
+  toolCalls?: ToolCall[];
+  toolCallId?: string;
+  toolName?: string;
 }
 
 export interface Conversation {
@@ -28,6 +39,7 @@ export interface Conversation {
   model: string;
   system: string;
   temperature: number;
+  agent: boolean;
   messages: Msg[];
 }
 
@@ -103,12 +115,16 @@ export interface ChatStartPayload {
   system?: string;
   temperature?: number;
   maxTokens?: number;
+  agent?: boolean;
 }
 
 export type ChatEvent =
   | { requestId: string; type: "queued" }
   | { requestId: string; type: "start"; provider: string; model: string }
   | { requestId: string; type: "delta"; text: string }
+  | { requestId: string; type: "tool_call"; id: string; name: string; args: Record<string, unknown> }
+  | { requestId: string; type: "tool_result"; id: string; name: string; ok: boolean; output?: string; error?: string }
+  | { requestId: string; type: "approval"; id: string; name: string; args: Record<string, unknown>; description: string }
   | { requestId: string; type: "finish"; reason: string }
   | { requestId: string; type: "done"; usage?: Usage; elapsedMs?: number }
   | { requestId: string; type: "error"; message: string }
@@ -127,6 +143,7 @@ declare global {
       listModels(providerId: string): Promise<ModelsResponse>;
       startChat(payload: ChatStartPayload): Promise<{ started: boolean; requestId: string }>;
       abortChat(requestId: string): Promise<{ aborted: boolean }>;
+      approveTool(requestId: string, toolCallId: string, approved: boolean): Promise<{ ok: boolean }>;
       onChatEvent(callback: (event: ChatEvent) => void): () => void;
       openExternal(url: string): Promise<boolean>;
       copyText(text: string): Promise<boolean>;

@@ -1,15 +1,18 @@
 "use strict";
 
 const { app, BrowserWindow, ipcMain, shell, clipboard } = require("electron");
+const http = require("node:http");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const store = require("./store");
 const providers = require("./providers");
+const tools = require("./tools");
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 const TEST_MODE = Boolean(
   process.env.EPAMINONDAS_SMOKE_TEST || process.env.EPAMINONDAS_SCREENSHOT || process.env.EPAMINONDAS_UI_CHECK,
 );
+const AGENT_SMOKE = Boolean(process.env.EPAMINONDAS_AGENT_SMOKE);
 const activeRequests = new Map();
 
 app.setAppUserModelId("com.rodrigojunior.epaminondas");
@@ -106,7 +109,138 @@ function normalizeChatRequest(payload) {
     system: typeof payload.system === "string" ? payload.system.slice(0, 100_000) : "",
     temperature: Number.isFinite(payload.temperature) ? payload.temperature : 0.7,
     maxTokens: Number.isFinite(payload.maxTokens) ? Math.min(32000, Math.max(16, payload.maxTokens)) : undefined,
+    agent: payload.agent === true,
   };
+}
+
+const pendingApprovals = new Map();
+
+function describeTool(tc) {
+  const args = tc.args || {};
+  if (tc.name === "run_command") return `Executar no terminal: ${args.command}${args.cwd ? ` (em ${args.cwd})` : ""}`;
+  if (tc.name === "write_file") return `Escrever arquivo: ${args.path}${args.append ? " (acrescentar)" : ""}`;
+  if (tc.name === "open_app") return `Abrir aplicativo: ${args.name}`;
+  if (tc.name === "send_keys") return `Enviar teclas: ${args.keys}`;
+  return `${tc.name}(${JSON.stringify(args).slice(0, 200)})`;
+}
+
+function formatToolResult(output) {
+  if (!output) return "(sem resultado)";
+  if (output.error && !output.ok) return `ERRO: ${output.error}\n${output.output || ""}`.trim();
+  return (output.output || "").trim() || "(sem saída)";
+}
+
+async function runAgent(request, sender, config, signal) {
+  const startedAt = Date.now();
+  sendEvent(sender, { requestId: request.requestId, type: "queued" });
+  sendEvent(sender, { requestId: request.requestId, type: "start", provider: request.providerId, model: request.model });
+
+  const systemBase = request.system?.trim() || "";
+  const agentSystem = (systemBase ? systemBase + "\n\n" : "") +
+    "Você é o Epaminondas em MODO AGENTE: tem acesso a ferramentas para controlar o computador do usuário (terminal, arquivos, aplicativos, teclas). " +
+    "Use as ferramentas quando necessário para cumprir o pedido. Explique brevemente o que vai fazer antes de agir. " +
+    "Responda em português. Ações perigosas (comandos, escrita de arquivo, abrir apps, teclas) pedem confirmação ao usuário automaticamente. " +
+    "Se uma ferramenta falhar, tente alternativas ou explique o problema.";
+
+  const messages = [
+    { role: "system", content: agentSystem },
+    ...request.messages.map((m) => ({ role: m.role, content: m.content })),
+  ];
+
+  const MAX_ITER = 25;
+  let iterations = 0;
+  try {
+    while (iterations < MAX_ITER && !signal.aborted) {
+      iterations++;
+      const result = await providers.complete({
+        providerId: request.providerId,
+        model: request.model,
+        messages: messages.filter((m) => m.role !== "system"),
+        system: messages.find((m) => m.role === "system")?.content || "",
+        temperature: request.temperature,
+        tools: tools.listTools(),
+        config,
+        signal,
+      });
+      if (!result.ok) throw new Error(result.error || "Falha na chamada ao provedor.");
+
+      if (Array.isArray(result.toolCalls) && result.toolCalls.length) {
+        messages.push({
+          role: "assistant",
+          content: result.text || "",
+          tool_calls: result.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function",
+            function: { name: tc.name, arguments: JSON.stringify(tc.args || {}) },
+          })),
+        });
+        if (result.text) sendEvent(sender, { requestId: request.requestId, type: "delta", text: result.text });
+
+        for (const tc of result.toolCalls) {
+          sendEvent(sender, { requestId: request.requestId, type: "tool_call", id: tc.id, name: tc.name, args: tc.args || {} });
+          const tool = tools.getTool(tc.name);
+          let output;
+          if (!tool) {
+            output = { ok: false, error: `Ferramenta desconhecida: ${tc.name}` };
+            sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: false, error: output.error });
+          } else if (tool.dangerous) {
+            sendEvent(sender, {
+              requestId: request.requestId,
+              type: "approval",
+              id: tc.id,
+              name: tc.name,
+              args: tc.args || {},
+              description: describeTool(tc),
+            });
+            const approved = await new Promise((resolve) => {
+              pendingApprovals.set(`${request.requestId}:${tc.id}`, resolve);
+              const t = setTimeout(() => {
+                if (pendingApprovals.has(`${request.requestId}:${tc.id}`)) {
+                  pendingApprovals.delete(`${request.requestId}:${tc.id}`);
+                  resolve(false);
+                }
+              }, 300000);
+              // store timer handle not needed
+            });
+            if (!approved) {
+              output = { ok: false, output: "", error: "Ação cancelada pelo usuário." };
+              sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: false, error: "Cancelado pelo usuário." });
+            } else {
+              output = await tool.run(tc.args || {});
+              sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
+            }
+          } else {
+            output = await tool.run(tc.args || {});
+            sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
+          }
+
+          messages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            tool_name: tc.name,
+            content: formatToolResult(output),
+          });
+        }
+        continue;
+      }
+
+      if (result.text) sendEvent(sender, { requestId: request.requestId, type: "delta", text: result.text });
+      sendEvent(sender, { requestId: request.requestId, type: "done", usage: result.usage, elapsedMs: Date.now() - startedAt });
+      return;
+    }
+
+    if (signal.aborted) {
+      sendEvent(sender, { requestId: request.requestId, type: "aborted" });
+      return;
+    }
+    sendEvent(sender, { requestId: request.requestId, type: "error", message: "O agente atingiu o limite de 25 passos e foi interrompido." });
+  } catch (err) {
+    if (signal.aborted) {
+      sendEvent(sender, { requestId: request.requestId, type: "aborted" });
+      return;
+    }
+    sendEvent(sender, { requestId: request.requestId, type: "error", message: err?.message || "Erro no agente." });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -163,43 +297,76 @@ ipcMain.handle("chat:start", (event, payload) => {
   const timeout = AbortSignal.timeout(providers.REQUEST_TIMEOUT_MS);
   const signal = AbortSignal.any([controller.signal, timeout]);
 
-  sendEvent(sender, { requestId: request.requestId, type: "queued" });
-
-  providers
-    .stream({
-      ...request,
-      config,
-      signal,
-      emit: (evt) => sendEvent(sender, { requestId: request.requestId, ...evt }),
-    })
-    .catch((err) => {
-      if (controller.signal.aborted) {
-        sendEvent(sender, { requestId: request.requestId, type: "aborted" });
-        return;
-      }
-      if (timeout.aborted) {
+  if (request.agent) {
+    runAgent(request, sender, config, signal)
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          sendEvent(sender, { requestId: request.requestId, type: "aborted" });
+          return;
+        }
         sendEvent(sender, {
           requestId: request.requestId,
           type: "error",
-          message: "A resposta demorou mais de 5 minutos e foi encerrada.",
+          message: err?.message || "Erro inesperado no agente.",
         });
-        return;
-      }
-      sendEvent(sender, {
-        requestId: request.requestId,
-        type: "error",
-        message: err?.message || "Erro inesperado ao falar com o provedor.",
+      })
+      .finally(() => {
+        activeRequests.delete(request.requestId);
       });
-    })
-    .finally(() => {
-      activeRequests.delete(request.requestId);
-    });
+  } else {
+    providers
+      .stream({
+        ...request,
+        config,
+        signal,
+        emit: (evt) => sendEvent(sender, { requestId: request.requestId, ...evt }),
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) {
+          sendEvent(sender, { requestId: request.requestId, type: "aborted" });
+          return;
+        }
+        if (timeout.aborted) {
+          sendEvent(sender, {
+            requestId: request.requestId,
+            type: "error",
+            message: "A resposta demorou mais de 5 minutos e foi encerrada.",
+          });
+          return;
+        }
+        sendEvent(sender, {
+          requestId: request.requestId,
+          type: "error",
+          message: err?.message || "Erro inesperado ao falar com o provedor.",
+        });
+      })
+      .finally(() => {
+        activeRequests.delete(request.requestId);
+      });
+  }
 
   return { started: true, requestId: request.requestId };
 });
 
+ipcMain.handle("chat:approve", (_event, { requestId, toolCallId, approved }) => {
+  const key = `${requestId}:${toolCallId}`;
+  const resolve = pendingApprovals.get(key);
+  if (resolve) {
+    pendingApprovals.delete(key);
+    resolve(Boolean(approved));
+    return { ok: true };
+  }
+  return { ok: false };
+});
+
 ipcMain.handle("chat:abort", (_event, { requestId }) => {
   const controller = activeRequests.get(requestId);
+  for (const [key, resolve] of pendingApprovals) {
+    if (key.startsWith(`${requestId}:`)) {
+      pendingApprovals.delete(key);
+      try { resolve(false); } catch {}
+    }
+  }
   if (!controller) return { aborted: false };
   controller.abort();
   activeRequests.delete(requestId);
@@ -228,8 +395,82 @@ function collectKeys(cfg) {
 // Ciclo de vida
 // ---------------------------------------------------------------------------
 
+const LOCAL_SERVER_PORT = 47821;
+
+function startLocalServer() {
+  if (process.env.EPAMINONDAS_SMOKE_TEST || process.env.EPAMINONDAS_SCREENSHOT || process.env.EPAMINONDAS_UI_CHECK || process.env.EPAMINONDAS_AGENT_SMOKE) {
+    return; // não sobe servidor nos testes
+  }
+  const server = http.createServer(async (req, res) => {
+    const send = (status, obj) => {
+      const body = JSON.stringify(obj);
+      res.writeHead(status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type",
+      });
+      res.end(body);
+    };
+    if (req.method === "OPTIONS") { send(204, {}); return; }
+
+    const url = new URL(req.url, `http://127.0.0.1:${LOCAL_SERVER_PORT}`);
+    try {
+      if (req.method === "GET" && url.pathname === "/health") {
+        send(200, { ok: true, version: app.getVersion(), name: "Epaminondas" });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/models") {
+        const providerId = url.searchParams.get("providerId");
+        const cfg = store.getConfig();
+        const result = await providers.listModels(providerId, { ...cfg, keys: collectKeys(cfg) });
+        send(200, result);
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/chat") {
+        let raw = "";
+        req.on("data", (c) => (raw += c));
+        req.on("end", async () => {
+          try {
+            const payload = JSON.parse(raw || "{}");
+            const cfg = store.getConfig();
+            const config = { ...cfg, keys: collectKeys(cfg) };
+            const providerId = payload.providerId;
+            const model = payload.model;
+            if (!providerId || !model) { send(400, { ok: false, error: "providerId e model são obrigatórios." }); return; }
+            const messages = Array.isArray(payload.messages) ? payload.messages.slice(-60) : [];
+            const system = typeof payload.system === "string" ? payload.system : "";
+            const temperature = Number.isFinite(payload.temperature) ? payload.temperature : 0.7;
+            const result = await providers.complete({
+              providerId,
+              model,
+              messages,
+              system,
+              temperature,
+              tools: payload.agent ? tools.listTools() : undefined,
+              config,
+            });
+            send(200, { ok: result.ok, text: result.text, toolCalls: result.toolCalls, error: result.error, usage: result.usage });
+          } catch (err) {
+            send(500, { ok: false, error: err?.message || "Erro interno." });
+          }
+        });
+        return;
+      }
+      send(404, { ok: false, error: "Rota não encontrada." });
+    } catch (err) {
+      send(500, { ok: false, error: err?.message || "Erro interno." });
+    }
+  });
+  server.listen(LOCAL_SERVER_PORT, "127.0.0.1", () => {
+    console.log(`Epaminondas local server on http://127.0.0.1:${LOCAL_SERVER_PORT}`);
+  });
+  server.on("error", (err) => console.error("Local server error:", err.message));
+}
+
 app.whenReady().then(() => {
   createWindow();
+  startLocalServer();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -252,6 +493,26 @@ app.on("web-contents-created", (_event, contents) => {
 });
 
 // Usado apenas como sanity check em CI / testes de fumaça.
+if (process.env.EPAMINONDAS_AGENT_SMOKE) {
+  app.whenReady().then(() => {
+    setTimeout(async () => {
+      try {
+        if (!mainWindow) throw new Error("janela não criada");
+        mainWindow.webContents.on("console-message", (_e, level, message) => {
+          console.log(`SMOKE_CONSOLE[${level}]`, message);
+        });
+        const fs = require("node:fs");
+        const script = fs.readFileSync(process.env.EPAMINONDAS_AGENT_SMOKE, "utf8");
+        const output = await mainWindow.webContents.executeJavaScript(script);
+        console.log("SMOKE_AGENT", output);
+      } catch (err) {
+        console.error("SMOKE_FAIL", err && err.message);
+      }
+      app.exit(0);
+    }, 3500);
+  });
+}
+
 if (process.env.EPAMINONDAS_SMOKE_TEST === "1" || process.env.EPAMINONDAS_SCREENSHOT || process.env.EPAMINONDAS_UI_CHECK) {
   app.whenReady().then(() => {
     setTimeout(async () => {

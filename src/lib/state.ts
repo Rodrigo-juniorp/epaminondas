@@ -29,6 +29,7 @@ export function newConversation(providerId: string, model: string): Conversation
     model,
     system: "",
     temperature: 0.7,
+    agent: false,
     messages: [],
   };
 }
@@ -36,12 +37,12 @@ export function newConversation(providerId: string, model: string): Conversation
 function sanitizeMessage(raw: unknown): Msg | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Partial<Msg>;
-  if (m.role !== "user" && m.role !== "assistant") return null;
-  if (typeof m.content !== "string") return null;
+  if (m.role !== "user" && m.role !== "assistant" && m.role !== "tool") return null;
+  const content = typeof m.content === "string" ? m.content : "";
   return {
     id: typeof m.id === "string" ? m.id : uid(),
     role: m.role,
-    content: m.content,
+    content,
     createdAt: typeof m.createdAt === "number" ? m.createdAt : Date.now(),
     providerId: typeof m.providerId === "string" ? m.providerId : undefined,
     model: typeof m.model === "string" ? m.model : undefined,
@@ -49,6 +50,9 @@ function sanitizeMessage(raw: unknown): Msg | null {
     error: typeof m.error === "string" ? m.error : undefined,
     usage: m.usage,
     elapsedMs: typeof m.elapsedMs === "number" ? m.elapsedMs : undefined,
+    toolCalls: Array.isArray(m.toolCalls) ? (m.toolCalls as Msg["toolCalls"]) : undefined,
+    toolCallId: typeof m.toolCallId === "string" ? m.toolCallId : undefined,
+    toolName: typeof m.toolName === "string" ? m.toolName : undefined,
   };
 }
 
@@ -69,6 +73,7 @@ function sanitizeConversation(raw: unknown): Conversation | null {
     model: typeof c.model === "string" ? c.model : "",
     system: typeof c.system === "string" ? c.system : "",
     temperature: typeof c.temperature === "number" ? c.temperature : 0.7,
+    agent: c.agent === true,
     messages,
   };
 }

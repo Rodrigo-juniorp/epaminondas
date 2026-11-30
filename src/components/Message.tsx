@@ -37,6 +37,26 @@ export function Message({ msg, providerName, isLastAssistant, onRegenerate, onOp
           <time>{formatTime(msg.createdAt)}</time>
         </header>
 
+        {msg.toolCalls && msg.toolCalls.length > 0 && (
+          <div className="tool-calls">
+            {msg.toolCalls.map((tc) => (
+              <details key={tc.id} className={`tool-call ${tc.status}`} open={tc.status === "running"}>
+                <summary>
+                  <span className="tool-status-dot" />
+                  <strong>{tc.name}</strong>
+                  <span className="tool-args">{JSON.stringify(tc.args).slice(0, 120)}</span>
+                  <span className="tool-status-label">
+                    {tc.status === "running" ? "executando…" : tc.status === "done" ? "ok" : tc.status === "error" ? "erro" : tc.status === "cancelled" ? "cancelado" : tc.status}
+                  </span>
+                </summary>
+                {tc.result && (
+                  <pre className="tool-result">{tc.result.output || tc.result.error || "(sem saída)"}</pre>
+                )}
+              </details>
+            ))}
+          </div>
+        )}
+
         {msg.role === "user" ? (
           <div className="plain-text">{msg.content}</div>
         ) : msg.content ? (
