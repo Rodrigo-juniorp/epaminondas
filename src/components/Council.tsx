@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatEvent, ModelsState, ProviderInfo, Usage } from "../types";
 import { formatTokens, uid } from "../lib/state";
 import { ModelPicker } from "./ModelPicker";
@@ -20,6 +20,19 @@ export interface CouncilAnswer {
   elapsedMs?: number;
   providerId?: string;
   model?: string;
+}
+
+export interface CouncilEntry {
+  id: string;
+  kind: "question" | "answer" | "final";
+  content: string;
+  status: AnswerStatus;
+  providerId?: string;
+  model?: string;
+  round?: number;
+  usage?: Usage;
+  elapsedMs?: number;
+  error?: string;
 }
 
 interface AnswerMeta {
@@ -181,6 +194,42 @@ export function Council({
       stickToBottomRef.current = true;
     }
   }, [phase]);
+
+  const history = useMemo<CouncilEntry[]>(() => {
+    const entries: CouncilEntry[] = [];
+    const q = prompt.trim();
+    if (q) entries.push({ id: "q", kind: "question", content: q, status: "done" });
+    for (const a of answers) {
+      if (a.round !== 1 && a.round !== 2) continue;
+      entries.push({
+        id: a.id,
+        kind: "answer",
+        content: a.content,
+        status: a.status,
+        providerId: a.providerId,
+        model: a.model,
+        round: a.round,
+        usage: a.usage,
+        elapsedMs: a.elapsedMs,
+        error: a.error,
+      });
+    }
+    if (finalAnswer) {
+      entries.push({
+        id: finalAnswer.id,
+        kind: "final",
+        content: finalAnswer.content,
+        status: finalAnswer.status,
+        providerId: finalAnswer.providerId,
+        model: finalAnswer.model,
+        round: finalAnswer.round,
+        usage: finalAnswer.usage,
+        elapsedMs: finalAnswer.elapsedMs,
+        error: finalAnswer.error,
+      });
+    }
+    return entries;
+  }, [answers, finalAnswer, prompt]);
 
   // -------------------------------------------------------------------------
   // Chamada única para o conselho.
@@ -377,8 +426,6 @@ export function Council({
   // -------------------------------------------------------------------------
   // UI.
   // -------------------------------------------------------------------------
-  const visibleAnswers = answers.filter((a) => a.round >= 1);
-
   const addParticipant = () => {
     if (participants.length >= 4) return;
     setParticipants((prev) => [...prev, { id: uid(), providerId: lastProviderId, model: defaultModels[lastProviderId] ?? "" }]);
@@ -445,7 +492,7 @@ export function Council({
 
       <div className="council-body">
         <div className="council-results" ref={resultsRef} onScroll={handleResultsScroll}>
-          {phase !== "idle" || finalAnswer ? (
+          {(phase !== "idle" || history.length > 0) ? (
             <div className="messages">
               {phase !== "idle" && (
                 <div className="council-phase">
@@ -454,61 +501,81 @@ export function Council({
                 </div>
               )}
 
-              {finalAnswer && (
-                <section className="lane council-final">
-                  <div className="lane-head">
-                    <span className="provider-dot" data-provider={finalAnswer.providerId ?? ""} />
-                    <strong>Síntese final</strong>
-                    <span className="model-chip" title={finalAnswer.model}>
-                      {finalAnswer.providerId ?? "?"}/{finalAnswer.model ?? "?"}
-                    </span>
-                    {finalAnswer.status === "done" && finalAnswer.elapsedMs != null && (
-                      <span className="lane-stat">{(finalAnswer.elapsedMs / 1000).toFixed(1)}s</span>
-                    )}
-                    {finalAnswer.status === "done" && formatTokens(finalAnswer.usage?.output) && (
-                      <span className="lane-stat">{formatTokens(finalAnswer.usage?.output)} tok</span>
-                    )}
-                  </div>
-                  <div className="lane-body">
-                    {finalAnswer.content ? <Markdown content={finalAnswer.content} /> : <div className="thinking">…</div>}
-                  </div>
-                </section>
-              )}
+              {history.map((h) => {
+                if (h.kind === "question") {
+                  return (
+                    <section key={h.id} className="lane">
+                      <div className="lane-head">
+                        <span className="provider-dot" data-provider="" />
+                        <strong>Pergunta</strong>
+                        <span className="lane-stat">pedido do conselho</span>
+                      </div>
+                      <div className="lane-body">
+                        {h.content ? <Markdown content={h.content} /> : null}
+                      </div>
+                    </section>
+                  );
+                }
 
-              {visibleAnswers.map((a) => (
-                <section key={a.id} className="lane">
-                  <div className="lane-head">
-                    <span className="provider-dot" data-provider={a.providerId ?? ""} />
-                    <strong>{a.round === 1 ? "Resposta" : "Resposta refinada"}</strong>
-                    <span className="model-chip" title={a.model}>
-                      {a.providerId ?? "?"}/{a.model ?? "?"}
-                    </span>
-                    <span className="lane-stat">rodada {a.round}</span>
-                    {a.status === "done" && a.elapsedMs != null && <span className="lane-stat">{(a.elapsedMs / 1000).toFixed(1)}s</span>}
-                    {a.status === "done" && formatTokens(a.usage?.output) && <span className="lane-stat">{formatTokens(a.usage?.output)} tok</span>}
-                    <div className="lane-tools">
-                      {a.content && (
-                        <button
-                          type="button"
-                          className="icon-btn tiny"
-                          title="Copiar"
-                          onClick={async () => {
-                            await window.epaminondas?.copyText(a.content);
-                            setCopiedId(a.id);
-                            window.setTimeout(() => setCopiedId(null), 1500);
-                          }}
-                        >
-                          {copiedId === a.id ? <Check size={14} /> : <Copy size={14} />}
-                        </button>
-                      )}
+                if (h.kind === "final") {
+                  return (
+                    <section key={h.id} className="lane council-final">
+                      <div className="lane-head">
+                        <span className="provider-dot" data-provider={h.providerId ?? ""} />
+                        <strong>Síntese final</strong>
+                        <span className="model-chip" title={h.model}>
+                          {h.providerId ?? "?"}/{h.model ?? "?"}
+                        </span>
+                        {h.status === "done" && h.elapsedMs != null && (
+                          <span className="lane-stat">{(h.elapsedMs / 1000).toFixed(1)}s</span>
+                        )}
+                        {h.status === "done" && formatTokens(h.usage?.output) && (
+                          <span className="lane-stat">{formatTokens(h.usage?.output)} tok</span>
+                        )}
+                      </div>
+                      <div className="lane-body">
+                        {h.content ? <Markdown content={h.content} /> : h.status === "streaming" ? <div className="thinking">…</div> : null}
+                      </div>
+                    </section>
+                  );
+                }
+
+                const roundLabel = h.round === 1 ? "Resposta" : "Resposta refinada";
+                return (
+                  <section key={h.id} className="lane">
+                    <div className="lane-head">
+                      <span className="provider-dot" data-provider={h.providerId ?? ""} />
+                      <strong>{roundLabel}</strong>
+                      <span className="model-chip" title={h.model}>
+                        {h.providerId ?? "?"}/{h.model ?? "?"}
+                      </span>
+                      <span className="lane-stat">rodada {h.round}</span>
+                      {h.status === "done" && h.elapsedMs != null && <span className="lane-stat">{(h.elapsedMs / 1000).toFixed(1)}s</span>}
+                      {h.status === "done" && formatTokens(h.usage?.output) && <span className="lane-stat">{formatTokens(h.usage?.output)} tok</span>}
+                      <div className="lane-tools">
+                        {h.content && (
+                          <button
+                            type="button"
+                            className="icon-btn tiny"
+                            title="Copiar"
+                            onClick={async () => {
+                              await window.epaminondas?.copyText(h.content);
+                              setCopiedId(h.id);
+                              window.setTimeout(() => setCopiedId(null), 1500);
+                            }}
+                          >
+                            {copiedId === h.id ? <Check size={14} /> : <Copy size={14} />}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="lane-body">
-                    {a.content ? <Markdown content={a.content} /> : a.status === "streaming" ? <div className="thinking">…</div> : null}
-                    {a.error && <div className="msg-error">{a.error}</div>}
-                  </div>
-                </section>
-              ))}
+                    <div className="lane-body">
+                      {h.content ? <Markdown content={h.content} /> : h.status === "streaming" ? <div className="thinking">…</div> : null}
+                      {h.error && <div className="msg-error">{h.error}</div>}
+                    </div>
+                  </section>
+                );
+              })}
             </div>
           ) : (
             <div className="council-empty">
@@ -518,7 +585,7 @@ export function Council({
               <p className="council-empty-sub">Configure as IAs participantes e envie o pedido do conselho.</p>
             </div>
           )}
-          {error && phase === "idle" && !finalAnswer && <div className="msg-error council-error">{error}</div>}
+          {error && phase === "idle" && <div className="msg-error council-error">{error}</div>}
         </div>
 
         <div className="council-composer">
