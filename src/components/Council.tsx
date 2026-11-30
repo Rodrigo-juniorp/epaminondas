@@ -540,41 +540,42 @@ export function Council({
         </div>
       </div>
 
-      {participants.length > 0 && (
-        <div className="council-participants">
-          <div className="council-participants-head">
-            <h3>Participantes</h3>
-            <button type="button" className="btn small" onClick={addParticipant} disabled={busy || participants.length >= 4}>
-              <Plus size={14} /> Adicionar IA
-            </button>
-          </div>
-          <div className="council-participant-list">
-            {participants.map((p, index) => (
-              <div key={p.id} className="council-participant">
-                <span className="council-participant-label">IA {index + 1}</span>
-                <ModelPicker
-                  compact
-                  providerId={p.providerId}
-                  model={p.model}
-                  providers={providers}
-                  keys={keys}
-                  models={models}
-                  onLoadModels={onLoadModels}
-                  onChange={(providerId, model) => setParticipantModel(p.id, providerId, model)}
-                  onOpenSettings={onOpenSettings}
-                  disabled={busy}
-                />
-                {participants.length > 1 && (
-                  <button type="button" className="icon-btn tiny danger" title="Remover participante" onClick={() => removeParticipant(p.id)}>
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <p className="council-hint">A IA do primeiro participante sintetiza a resposta final a partir das respostas e refinamentos dos demais.</p>
+      <div className="council-participants">
+        <div className="council-participants-head">
+          <h3>Participantes</h3>
+          <button type="button" className="btn small" onClick={addParticipant} disabled={busy || participants.length >= 4}>
+            <Plus size={14} /> Adicionar IA
+          </button>
         </div>
-      )}
+        <div className="council-participant-list">
+          {participants.length === 0 && (
+            <p className="council-hint">Nenhum participante ainda. Adicione as IAs que vão conversar entre si (1 a 4 no máximo).</p>
+          )}
+          {participants.map((p, index) => (
+            <div key={p.id} className="council-participant">
+              <span className="council-participant-label">IA {index + 1}</span>
+              <ModelPicker
+                compact
+                providerId={p.providerId}
+                model={p.model}
+                providers={providers}
+                keys={keys}
+                models={models}
+                onLoadModels={onLoadModels}
+                onChange={(providerId, model) => setParticipantModel(p.id, providerId, model)}
+                onOpenSettings={onOpenSettings}
+                disabled={busy}
+              />
+              {participants.length > 1 && (
+                <button type="button" className="icon-btn tiny danger" title="Remover participante" onClick={() => removeParticipant(p.id)}>
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="council-hint">A IA do primeiro participante sintetiza a resposta final a partir das respostas e refinamentos dos demais.</p>
+      </div>
     </div>
   );
 }
