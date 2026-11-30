@@ -87,6 +87,7 @@ export function Council({
   const runningRef = useRef(false);
   const stopRequestedRef = useRef(false);
   const resultsRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
 
   // -------------------------------------------------------------------------
   // Streaming: conecta o chat do Electron aos "answers" do conselho.
@@ -162,8 +163,24 @@ export function Council({
 
   useEffect(() => {
     const el = resultsRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [answers, finalAnswer]);
+
+  const handleResultsScroll = useCallback(() => {
+    const el = resultsRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceFromBottom < 90;
+  }, []);
+
+  useEffect(() => {
+    if (phase === "answers" || phase === "refine" || phase === "synthesize" || phase === "done") {
+      stickToBottomRef.current = true;
+    }
+  }, [phase]);
 
   // -------------------------------------------------------------------------
   // Chamada única para o conselho.
@@ -251,6 +268,7 @@ export function Council({
 
     runningRef.current = true;
     stopRequestedRef.current = false;
+    stickToBottomRef.current = true;
     setBusy(true);
     setError(null);
     setPhase("answers");
@@ -426,7 +444,7 @@ export function Council({
       </header>
 
       <div className="council-body">
-        <div className="council-results" ref={resultsRef}>
+        <div className="council-results" ref={resultsRef} onScroll={handleResultsScroll}>
           {phase !== "idle" || finalAnswer ? (
             <div className="messages">
               {phase !== "idle" && (
