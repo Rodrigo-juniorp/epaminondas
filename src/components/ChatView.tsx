@@ -54,6 +54,8 @@ export function ChatView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
+  const userScrolling = useRef(false);
+  const scrollTimer = useRef<number | null>(null);
 
   useEffect(() => {
     onLoadModels(conversation.providerId);
@@ -62,17 +64,38 @@ export function ChatView({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const onScroll = () => {
-      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    const markUser = () => {
+      userScrolling.current = true;
     };
+    const onScroll = () => {
+      if (userScrolling.current) {
+        stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+      }
+      if (scrollTimer.current != null) window.clearTimeout(scrollTimer.current);
+      scrollTimer.current = window.setTimeout(() => {
+        userScrolling.current = false;
+      }, 180);
+    };
+    el.addEventListener("wheel", markUser, { passive: true });
+    el.addEventListener("touchstart", markUser, { passive: true });
+    el.addEventListener("pointerdown", markUser);
+    el.addEventListener("keydown", markUser);
     el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
+    return () => {
+      el.removeEventListener("wheel", markUser);
+      el.removeEventListener("touchstart", markUser);
+      el.removeEventListener("pointerdown", markUser);
+      el.removeEventListener("keydown", markUser);
+      el.removeEventListener("scroll", onScroll);
+      if (scrollTimer.current != null) window.clearTimeout(scrollTimer.current);
+    };
   }, []);
 
   useEffect(() => {
-    if (stickToBottom.current) {
-      bottomRef.current?.scrollIntoView({ block: "end" });
-    }
+    const el = scrollRef.current;
+    if (!stickToBottom.current || !el) return;
+    bottomRef.current?.scrollIntoView({ block: "end", behavior: "auto" });
+    el.scrollTop = el.scrollHeight;
   }, [conversation.messages, conversation.id]);
 
   const provider = providers.find((p) => p.id === conversation.providerId);

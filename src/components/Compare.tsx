@@ -63,6 +63,7 @@ export function Compare({
 
   const requestMap = useRef(new Map<string, string>());
   const pendingText = useRef(new Map<string, string>());
+  const laneBodyRefs = useRef(new Map<string, HTMLDivElement>());
   const flushTimer = useRef<number | null>(null);
   const lanesRef = useRef(lanes);
   lanesRef.current = lanes;
@@ -124,6 +125,16 @@ export function Compare({
   }, []);
 
   const streaming = lanes.some((l) => l.status === "streaming");
+
+  // Auto-scroll das colunas que estão recebendo resposta.
+  useEffect(() => {
+    for (const lane of lanes) {
+      if (lane.status === "streaming") {
+        const el = laneBodyRefs.current.get(lane.id);
+        if (el) el.scrollTop = el.scrollHeight;
+      }
+    }
+  }, [lanes]);
 
   const run = async () => {
     const text = prompt.trim();
@@ -256,7 +267,13 @@ export function Compare({
                 </div>
               </div>
 
-              <div className="lane-body">
+              <div
+                className="lane-body"
+                ref={(el) => {
+                  if (el) laneBodyRefs.current.set(lane.id, el);
+                  else laneBodyRefs.current.delete(lane.id);
+                }}
+              >
                 {lane.content ? (
                   <Markdown content={lane.content} />
                 ) : lane.status === "streaming" ? (
