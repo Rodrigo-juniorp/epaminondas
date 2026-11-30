@@ -127,7 +127,7 @@ Detalhes de implementação:
 
 - O conselho reusa o motor `startChat` do Electron (streaming por provedor, abortável, usage/tokens).
 - O primeiro participante da lista é o sintetizador da resposta final; os demais são avaliados e refinados.
-- Até 6 participantes por conselho; cada um com provedor/modelo próprio (via `ModelPicker`).
+- Até 4 participantes por conselho (1 a 4 IAs); cada um com provedor/modelo próprio (via `ModelPicker`).
 - Ao parar, interrompe a rodada em curso; ao final, a síntese fica destacada.
 
 

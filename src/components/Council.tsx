@@ -362,7 +362,7 @@ export function Council({
   const visibleAnswers = answers.filter((a) => a.round >= 1);
 
   const addParticipant = () => {
-    if (participants.length >= 6) return;
+    if (participants.length >= 4) return;
     setParticipants((prev) => [...prev, { id: uid(), providerId: lastProviderId, model: defaultModels[lastProviderId] ?? "" }]);
   };
 
@@ -544,7 +544,7 @@ export function Council({
         <div className="council-participants">
           <div className="council-participants-head">
             <h3>Participantes</h3>
-            <button type="button" className="btn small" onClick={addParticipant} disabled={busy || participants.length >= 6}>
+            <button type="button" className="btn small" onClick={addParticipant} disabled={busy || participants.length >= 4}>
               <Plus size={14} /> Adicionar IA
             </button>
           </div>
