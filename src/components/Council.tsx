@@ -1,0 +1,580 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ChatEvent, ModelsState, ProviderInfo, Usage } from "../types";
+import { formatTokens, uid } from "../lib/state";
+import { ModelPicker } from "./ModelPicker";
+import { Markdown } from "./Markdown";
+import { Composer } from "./Composer";
+import { Check, Copy, Plus, Send, Stop, Trash, Users, X } from "./Icons";
+
+export type CouncilPhase = "idle" | "answers" | "refine" | "synthesize" | "done";
+
+type AnswerStatus = "idle" | "streaming" | "done" | "error" | "aborted";
+
+export interface CouncilAnswer {
+  id: string;
+  round: number;
+  content: string;
+  status: AnswerStatus;
+  error?: string;
+  usage?: Usage;
+  elapsedMs?: number;
+  providerId?: string;
+  model?: string;
+}
+
+interface AnswerMeta {
+  round: number;
+  content: string;
+  status: AnswerStatus;
+  error?: string;
+  usage?: Usage;
+  elapsedMs?: number;
+  providerId?: string;
+  model?: string;
+}
+
+interface AskContext {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface Participant {
+  id: string;
+  providerId: string;
+  model: string;
+}
+
+interface Props {
+  providers: ProviderInfo[];
+  keys: Record<string, boolean>;
+  models: Record<string, ModelsState>;
+  onLoadModels: (providerId: string, force?: boolean) => void;
+  onOpenSettings: () => void;
+  defaultModels: Record<string, string>;
+  lastProviderId: string;
+  sendWithEnter: boolean;
+}
+
+const TEMPERATURE = 0.7;
+const MAX_COUNCIL_TOKENS = 4096;
+
+export function Council({
+  providers,
+  keys,
+  models,
+  onLoadModels,
+  onOpenSettings,
+  defaultModels,
+  lastProviderId,
+  sendWithEnter,
+}: Props) {
+  const [prompt, setPrompt] = useState("");
+  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [phase, setPhase] = useState<CouncilPhase>("idle");
+  const [answers, setAnswers] = useState<CouncilAnswer[]>([]);
+  const [finalAnswer, setFinalAnswer] = useState<CouncilAnswer | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [temperature, setTemperature] = useState(TEMPERATURE);
+  const [system, setSystem] = useState("");
+
+  const answerMetaRef = useRef(new Map<string, AnswerMeta>());
+  const answerResolversRef = useRef(new Map<string, { resolve: (a: CouncilAnswer) => void; reject: (e: Error) => void }>());
+  const requestToAnswerRef = useRef(new Map<string, string>());
+  const abortRef = useRef<AbortController | null>(null);
+  const currentRequestRef = useRef<string>("");
+  const runningRef = useRef(false);
+  const stopRequestedRef = useRef(false);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+
+  // -------------------------------------------------------------------------
+  // Streaming: conecta o chat do Electron aos "answers" do conselho.
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    const api = window.epaminondas;
+    if (!api) return;
+    const unsubscribe = api.onChatEvent((event: ChatEvent) => {
+      const answerId = requestToAnswerRef.current.get(event.requestId);
+      if (!answerId) return;
+
+      if (event.type === "delta") {
+        const meta = answerMetaRef.current.get(answerId);
+        if (!meta) return;
+        const content = meta.content + event.text;
+        answerMetaRef.current.set(answerId, { ...meta, content, status: "streaming" });
+        setAnswers((prev) => prev.map((a) => (a.id === answerId ? { ...a, content, status: "streaming" } : a)));
+        return;
+      }
+
+      if (event.type === "done") {
+        const meta = answerMetaRef.current.get(answerId);
+        if (!meta) return;
+        const doneMeta: AnswerMeta = { ...meta, status: "done", usage: event.usage, elapsedMs: event.elapsedMs };
+        answerMetaRef.current.set(answerId, doneMeta);
+        answerResolversRef.current.get(answerId)?.resolve({
+          id: answerId,
+          round: doneMeta.round,
+          content: doneMeta.content,
+          status: "done",
+          error: doneMeta.error,
+          usage: doneMeta.usage,
+          elapsedMs: doneMeta.elapsedMs,
+          providerId: doneMeta.providerId,
+          model: doneMeta.model,
+        });
+        answerResolversRef.current.delete(answerId);
+        requestToAnswerRef.current.delete(event.requestId);
+        return;
+      }
+
+      if (event.type === "error") {
+        const meta = answerMetaRef.current.get(answerId);
+        if (!meta) return;
+        answerMetaRef.current.set(answerId, { ...meta, status: "error", error: event.message });
+        answerResolversRef.current.get(answerId)?.reject(new Error(event.message));
+        answerResolversRef.current.delete(answerId);
+        requestToAnswerRef.current.delete(event.requestId);
+        return;
+      }
+
+      if (event.type === "aborted") {
+        const meta = answerMetaRef.current.get(answerId);
+        if (!meta) return;
+        answerMetaRef.current.set(answerId, { ...meta, status: "aborted" });
+        answerResolversRef.current.get(answerId)?.resolve({
+          id: answerId,
+          round: meta.round,
+          content: meta.content,
+          status: "aborted",
+          error: meta.error,
+          usage: meta.usage,
+          elapsedMs: meta.elapsedMs,
+          providerId: meta.providerId,
+          model: meta.model,
+        });
+        answerResolversRef.current.delete(answerId);
+        requestToAnswerRef.current.delete(event.requestId);
+      }
+    });
+    return () => unsubscribe?.();
+  }, []);
+
+  useEffect(() => {
+    const el = resultsRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [answers, finalAnswer]);
+
+  // -------------------------------------------------------------------------
+  // Chamada única para o conselho.
+  // -------------------------------------------------------------------------
+  const ask = useCallback(
+    async (
+      providerId: string,
+      model: string,
+      messages: AskContext[],
+      systemPrompt: string,
+      temperatureValue: number,
+      round: number,
+    ): Promise<CouncilAnswer> => {
+      const api = window.epaminondas;
+      const fallbackId = uid();
+      if (!api) {
+        return { id: fallbackId, round, content: "", status: "error", error: "API indisponível." };
+      }
+      if (!model) {
+        return { id: fallbackId, round, content: "", status: "error", error: "Escolha um modelo antes de responder." };
+      }
+      const requestId = uid();
+      const answerId = uid();
+      const meta: AnswerMeta = { round, content: "", status: "streaming", providerId, model };
+      answerMetaRef.current.set(answerId, meta);
+      const promise = new Promise<CouncilAnswer>((resolve, reject) => {
+        answerResolversRef.current.set(answerId, { resolve, reject });
+      });
+      requestToAnswerRef.current.set(requestId, answerId);
+      const controller = new AbortController();
+      abortRef.current = controller;
+      currentRequestRef.current = requestId;
+
+      const baseAnswer: CouncilAnswer = { id: answerId, round, content: "", status: "streaming", providerId, model };
+      setAnswers((prev) => [...prev.filter((a) => a.id !== answerId), baseAnswer]);
+
+      const run = (async (): Promise<CouncilAnswer> => {
+        try {
+          await api.startChat({
+            requestId,
+            providerId,
+            model,
+            messages: messages.map((m) => ({ role: m.role, content: m.content })),
+            system: systemPrompt,
+            temperature: temperatureValue,
+            maxTokens: MAX_COUNCIL_TOKENS,
+            agent: false,
+          });
+          return await promise;
+        } catch (err) {
+          const message = String((err as Error)?.message ?? err);
+          return { id: answerId, round, content: "", status: "error", error: message, providerId, model };
+        } finally {
+          if (requestToAnswerRef.current.get(requestId) === answerId) {
+            requestToAnswerRef.current.delete(requestId);
+          }
+        }
+      })();
+      void run;
+      return run;
+    },
+    [],
+  );
+
+  // -------------------------------------------------------------------------
+  // Conselho: rodada 1 (respostas), rodada 2 (refinamento) e rodada 3 (síntese).
+  // -------------------------------------------------------------------------
+  const stopCouncil = useCallback(() => {
+    stopRequestedRef.current = true;
+    void window.epaminondas?.abortChat(currentRequestRef.current);
+  }, []);
+
+  const runCouncil = useCallback(async () => {
+    const text = prompt.trim();
+    const active = participants.filter((p) => p.model);
+    if (runningRef.current) return;
+    if (active.length === 0) {
+      setError("Adicione pelo menos uma IA com modelo escolhido antes de iniciar o conselho.");
+      return;
+    }
+    if (!text) {
+      setError("Escreva o pedido que as IAs devem discutir.");
+      return;
+    }
+
+    runningRef.current = true;
+    stopRequestedRef.current = false;
+    setBusy(true);
+    setError(null);
+    setPhase("answers");
+    setFinalAnswer(null);
+    setAnswers([]);
+
+    const round1: CouncilAnswer[] = [];
+    try {
+      for (const p of active) {
+        const answer = await ask(p.providerId, p.model, [{ role: "user", content: text }], system, TEMPERATURE, 1);
+        if (answer.status === "aborted") {
+          setPhase("idle");
+          return;
+        }
+        if (answer.status === "error") {
+          setError(`Falha em ${p.providerId}: ${answer.error ?? "erro desconhecido"}`);
+          setPhase("idle");
+          return;
+        }
+        round1.push(answer);
+      }
+
+      if (stopRequestedRef.current) {
+        setPhase("idle");
+        return;
+      }
+
+      setPhase("refine");
+      const refined: CouncilAnswer[] = [];
+      for (const p of active) {
+        const context: AskContext[] = [
+          { role: "user", content: `Conselho de especialistas. Pergunta: ${text}` },
+          ...round1.map(
+            (a) =>
+              ({
+                role: "assistant" as const,
+                content: `[${a.providerId ?? "?"}/${a.model ?? "?"}] ${a.content}`,
+              }) as AskContext,
+          ),
+          {
+            role: "user",
+            content:
+              "Produza a versão final refinada da sua melhor resposta para a pergunta, incorporando o ponto de vista dos colegas se fizer sentido. Responda somente a versão final refinada.",
+          },
+        ];
+        const answer = await ask(p.providerId, p.model, context, system, TEMPERATURE, 2);
+        if (answer.status === "aborted") {
+          setPhase("idle");
+          return;
+        }
+        if (answer.status === "error") {
+          setError(`Falha no refinamento de ${p.providerId}: ${answer.error ?? "erro desconhecido"}`);
+          setPhase("idle");
+          return;
+        }
+        refined.push(answer);
+      }
+
+      if (stopRequestedRef.current) {
+        setPhase("idle");
+        return;
+      }
+
+      setPhase("synthesize");
+      const synthesizer = active[0];
+      const synthContext: AskContext[] = [
+        { role: "user", content: `Conselho final. Pergunta: ${text}` },
+        ...refined.map(
+          (a) =>
+            ({
+              role: "assistant" as const,
+              content: `[${a.providerId ?? "?"}/${a.model ?? "?"}] ${a.content}`,
+            }) as AskContext,
+        ),
+        {
+          role: "user",
+          content: "Produza a resposta final consolidada para a pergunta, incorporando as melhores contribuições do conselho. Responda somente a resposta final.",
+        },
+      ];
+      const finalResult = await ask(synthesizer.providerId, synthesizer.model, synthContext, system, TEMPERATURE, 3);
+      if (finalResult.status === "aborted") {
+        setPhase("idle");
+        return;
+      }
+      if (finalResult.status === "error") {
+        setError(`Falha na síntese: ${finalResult.error ?? "erro desconhecido"}`);
+        setPhase("idle");
+        return;
+      }
+
+      setFinalAnswer(finalResult);
+      setPhase("done");
+    } catch (err) {
+      setError(String((err as Error)?.message ?? err));
+      setPhase("idle");
+    } finally {
+      runningRef.current = false;
+      setBusy(false);
+    }
+  }, [ask, participants, prompt, system]);
+
+  useEffect(() => {
+    runningRef.current = busy;
+  }, [busy]);
+
+  // -------------------------------------------------------------------------
+  // UI.
+  // -------------------------------------------------------------------------
+  const visibleAnswers = answers.filter((a) => a.round >= 1);
+
+  const addParticipant = () => {
+    if (participants.length >= 6) return;
+    setParticipants((prev) => [...prev, { id: uid(), providerId: lastProviderId, model: defaultModels[lastProviderId] ?? "" }]);
+  };
+
+  const removeParticipant = (id: string) => {
+    setParticipants((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const setParticipantModel = (id: string, providerId: string, model: string) => {
+    setParticipants((prev) => prev.map((p) => (p.id === id ? { ...p, providerId, model } : p)));
+  };
+
+  const submit = () => {
+    if (busy) return;
+    void runCouncil();
+  };
+
+  const busyPhaseLabel =
+    phase === "answers"
+      ? "As IAs estão respondendo…"
+      : phase === "refine"
+        ? "As IAs estão refinando as respostas…"
+        : phase === "synthesize"
+          ? "Sintetizando a melhor resposta…"
+          : "Conselho concluído";
+
+  const synthesizer = participants[0];
+
+  return (
+    <div className="council">
+      <header className="council-head">
+        <div>
+          <h2>
+            <Users size={20} /> Conselho de IA
+          </h2>
+          <p>Deixe IAs responderem, criticarem e refinar as respostas antes da síntese final.</p>
+        </div>
+        <div className="compare-actions">
+          {busy ? (
+            <button type="button" className="btn ghost" onClick={stopCouncil}>
+              <Stop size={15} /> Parar
+            </button>
+          ) : phase === "done" ? (
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                setPhase("idle");
+                setAnswers([]);
+                setFinalAnswer(null);
+                setError(null);
+              }}
+            >
+              <Trash size={15} /> Limpar
+            </button>
+          ) : (
+            <button type="button" className="btn ghost" onClick={() => void runCouncil()} disabled={busy}>
+              <Send size={15} /> Iniciar conselho
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="council-body">
+        <div className="council-results" ref={resultsRef}>
+          {phase !== "idle" || finalAnswer ? (
+            <div className="messages">
+              {phase !== "idle" && (
+                <div className="council-phase">
+                  <span className="council-phase-dot" />
+                  {busyPhaseLabel}
+                </div>
+              )}
+
+              {finalAnswer && (
+                <section className="lane council-final">
+                  <div className="lane-head">
+                    <span className="provider-dot" data-provider={finalAnswer.providerId ?? ""} />
+                    <strong>Síntese final</strong>
+                    <span className="model-chip" title={finalAnswer.model}>
+                      {finalAnswer.providerId ?? "?"}/{finalAnswer.model ?? "?"}
+                    </span>
+                    {finalAnswer.status === "done" && finalAnswer.elapsedMs != null && (
+                      <span className="lane-stat">{(finalAnswer.elapsedMs / 1000).toFixed(1)}s</span>
+                    )}
+                    {finalAnswer.status === "done" && formatTokens(finalAnswer.usage?.output) && (
+                      <span className="lane-stat">{formatTokens(finalAnswer.usage?.output)} tok</span>
+                    )}
+                  </div>
+                  <div className="lane-body">
+                    {finalAnswer.content ? <Markdown content={finalAnswer.content} /> : <div className="thinking">…</div>}
+                  </div>
+                </section>
+              )}
+
+              {visibleAnswers.map((a) => (
+                <section key={a.id} className="lane">
+                  <div className="lane-head">
+                    <span className="provider-dot" data-provider={a.providerId ?? ""} />
+                    <strong>{a.round === 1 ? "Resposta" : "Resposta refinada"}</strong>
+                    <span className="model-chip" title={a.model}>
+                      {a.providerId ?? "?"}/{a.model ?? "?"}
+                    </span>
+                    <span className="lane-stat">rodada {a.round}</span>
+                    {a.status === "done" && a.elapsedMs != null && <span className="lane-stat">{(a.elapsedMs / 1000).toFixed(1)}s</span>}
+                    {a.status === "done" && formatTokens(a.usage?.output) && <span className="lane-stat">{formatTokens(a.usage?.output)} tok</span>}
+                    <div className="lane-tools">
+                      {a.content && (
+                        <button
+                          type="button"
+                          className="icon-btn tiny"
+                          title="Copiar"
+                          onClick={async () => {
+                            await window.epaminondas?.copyText(a.content);
+                            setCopiedId(a.id);
+                            window.setTimeout(() => setCopiedId(null), 1500);
+                          }}
+                        >
+                          {copiedId === a.id ? <Check size={14} /> : <Copy size={14} />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="lane-body">
+                    {a.content ? <Markdown content={a.content} /> : a.status === "streaming" ? <div className="thinking">…</div> : null}
+                    {a.error && <div className="msg-error">{a.error}</div>}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="council-empty">
+              <Users size={34} />
+              <h3>Conselho de IA</h3>
+              <p>Conteúdo de várias inteligências artificiais, em conversa entre si, para chegar a uma resposta melhor.</p>
+              <p className="council-empty-sub">Configure as IAs participantes e envie o pedido do conselho.</p>
+            </div>
+          )}
+          {error && phase === "idle" && !finalAnswer && <div className="msg-error council-error">{error}</div>}
+        </div>
+
+        <div className="council-composer">
+          <div className="composer-wrap">
+            <Composer
+              value={prompt}
+              onChange={setPrompt}
+              onSubmit={submit}
+              onStop={stopCouncil}
+              streaming={busy}
+              placeholder="Pergunte ao conselho de IAs…"
+              sendWithEnter={sendWithEnter}
+              temperature={temperature}
+              onTemperature={setTemperature}
+              system={system}
+              onSystem={setSystem}
+              modelSlot={
+                synthesizer ? (
+                  <ModelPicker
+                    compact
+                    providerId={synthesizer.providerId}
+                    model={synthesizer.model}
+                    providers={providers}
+                    keys={keys}
+                    models={models}
+                    onLoadModels={onLoadModels}
+                    onChange={() => undefined}
+                    onOpenSettings={onOpenSettings}
+                    disabled={busy}
+                  />
+                ) : (
+                  <span />
+                )
+              }
+            />
+          </div>
+        </div>
+      </div>
+
+      {participants.length > 0 && (
+        <div className="council-participants">
+          <div className="council-participants-head">
+            <h3>Participantes</h3>
+            <button type="button" className="btn small" onClick={addParticipant} disabled={busy || participants.length >= 6}>
+              <Plus size={14} /> Adicionar IA
+            </button>
+          </div>
+          <div className="council-participant-list">
+            {participants.map((p, index) => (
+              <div key={p.id} className="council-participant">
+                <span className="council-participant-label">IA {index + 1}</span>
+                <ModelPicker
+                  compact
+                  providerId={p.providerId}
+                  model={p.model}
+                  providers={providers}
+                  keys={keys}
+                  models={models}
+                  onLoadModels={onLoadModels}
+                  onChange={(providerId, model) => setParticipantModel(p.id, providerId, model)}
+                  onOpenSettings={onOpenSettings}
+                  disabled={busy}
+                />
+                {participants.length > 1 && (
+                  <button type="button" className="icon-btn tiny danger" title="Remover participante" onClick={() => removeParticipant(p.id)}>
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <p className="council-hint">A IA do primeiro participante sintetiza a resposta final a partir das respostas e refinamentos dos demais.</p>
+        </div>
+      )}
+    </div>
+  );
+}

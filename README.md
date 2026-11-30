@@ -12,6 +12,7 @@ Cada provedor tem seu site, sua chave, seu limite e seu formato de API. O Epamin
 - **Streaming de verdade.** A resposta aparece conforme é gerada, com botão de parar.
 - **Catálogo de modelos ao vivo.** A lista vem da API de cada provedor (o OpenRouter lista ~470 modelos) e você ainda pode digitar qualquer ID manualmente.
 - **Modo comparar.** Envie o mesmo pedido para três modelos e veja as respostas em colunas, com tempo e tokens de cada um.
+- **Modo conselho.** Envia o mesmo pedido a várias IAs que conversam entre si (respostas → refinamento → síntese) e devolve a melhor resposta final.
 - **Chaves protegidas.** Ficam cifradas pelo cofre do sistema (DPAPI no Windows, Keychain no macOS, libsecret no Linux). O renderer nunca vê a chave.
 - **Histórico local.** Conversas com busca, renomear, excluir e agrupamento por data. Nada vai para servidor nenhum além do provedor que você escolher.
 - **Detalhes que importam.** Markdown com realce de código e botão copiar, prompt de sistema por conversa, temperatura ajustável, regerar resposta, atalhos de teclado.
@@ -111,6 +112,24 @@ Ative o botão **Agente** na barra superior de uma conversa. No modo agente, a I
 Ações perigosas (comandos, escrita de arquivo, abrir apps, teclas) **sempre pedem confirmação** antes de executar — você vê exatamente o que será feito e aprova ou cancela. O histórico de chamadas aparece na própria mensagem, com saída e status.
 
 > Dica: use um modelo com bom suporte a ferramentas (GPT-4.1, Claude, Llama 3.3, etc.). Modelos pequenos podem não chamar as ferramentas corretamente.
+
+## Modo conselho (IAs que conversam entre si)
+
+O **Conselho de IA** junta várias inteligências artificias para chegar a uma resposta melhor:
+
+1. **Respostas** — cada IA do conselho responde o pedido por separado (em paralelo dentro do conselho).
+2. **Refinamento** — cada IA recebe as respostas dos colegas e produz a sua versão final refinada.
+3. **Síntese** — a IA do primeiro participante consolida tudo em uma resposta final.
+
+Interface: **Conselho** no switch `Chat / Comparar / Conselho` do topo ou em **Conselho de IA** na barra lateral inferior.
+
+Detalhes de implementação:
+
+- O conselho reusa o motor `startChat` do Electron (streaming por provedor, abortável, usage/tokens).
+- O primeiro participante da lista é o sintetizador da resposta final; os demais são avaliados e refinados.
+- Até 6 participantes por conselho; cada um com provedor/modelo próprio (via `ModelPicker`).
+- Ao parar, interrompe a rodada em curso; ao final, a síntese fica destacada.
+
 
 ## Extensão do Chrome
 

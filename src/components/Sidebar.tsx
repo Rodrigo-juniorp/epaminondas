@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { Conversation, ProviderInfo } from "../types";
 import { formatRelativeGroup } from "../lib/state";
-import { ChevronRight, Layers, Pencil, Plus, Search, Settings, Trash, X } from "./Icons";
+import { ChevronRight, Layers, Pencil, Plus, Search, Settings, Trash, Users, X } from "./Icons";
 import { BrandMark } from "./BrandMark";
 
 interface Props {
@@ -18,7 +18,8 @@ interface Props {
   onRename: (id: string, title: string) => void;
   onOpenSettings: () => void;
   onOpenCompare: () => void;
-  view: "chat" | "compare";
+  onOpenCouncil: () => void;
+  view: "chat" | "compare" | "council";
 }
 
 export function Sidebar({
@@ -35,6 +36,7 @@ export function Sidebar({
   onRename,
   onOpenSettings,
   onOpenCompare,
+  onOpenCouncil,
   view,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -187,6 +189,18 @@ export function Sidebar({
           >
             <Layers size={16} />
             <span>Comparar modelos</span>
+            <ChevronRight size={14} className="chev-right" />
+          </button>
+          <button
+            type="button"
+            className={`side-action ${view === "council" ? "active" : ""}`}
+            onClick={() => {
+              onOpenCouncil();
+              onCloseMobile();
+            }}
+          >
+            <Users size={16} />
+            <span>Conselho de IA</span>
             <ChevronRight size={14} className="chev-right" />
           </button>
           <button type="button" className="side-action" onClick={onOpenSettings}>

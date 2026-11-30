@@ -18,10 +18,11 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { Compare } from "./components/Compare";
+import { Council } from "./components/Council";
 import { SettingsPanel } from "./components/Settings";
 import { BrandMark } from "./components/BrandMark";
 import { ApprovalModal } from "./components/ApprovalModal";
-import { Layers, Menu, Settings as SettingsIcon, Sparkles } from "./components/Icons";
+import { Layers, Menu, Settings as SettingsIcon, Sparkles, Users } from "./components/Icons";
 
 function pickProvider(settings: PublicSettings, prefs: Prefs): string {
   const keyed = settings.providers.filter((p) => p.requiresKey && settings.keys[p.id]).map((p) => p.id);
@@ -46,7 +47,7 @@ export function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [state, setState] = useState(() => loadState());
   const [models, setModels] = useState<Record<string, ModelsState>>({});
-  const [view, setView] = useState<"chat" | "compare">("chat");
+  const [view, setView] = useState<"chat" | "compare" | "council">("chat");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const [streamingConvs, setStreamingConvs] = useState<string[]>([]);
@@ -632,6 +633,7 @@ export function App() {
         onRename={renameChat}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenCompare={() => setView("compare")}
+        onOpenCouncil={() => setView("council")}
       />
 
       <main className="main">
@@ -641,13 +643,15 @@ export function App() {
           </button>
 
           <div className="topbar-title">
-            <h1>{view === "compare" ? "Comparar modelos" : (activeConversation?.title ?? "Epaminondas")}</h1>
+            <h1>{view === "compare" ? "Comparar modelos" : view === "council" ? "Conselho de IA" : (activeConversation?.title ?? "Epaminondas")}</h1>
             <span>
               {view === "compare"
                 ? "Mesmo pedido, três modelos, respostas lado a lado"
-                : activeConversation
-                  ? `${activeConversation.messages.length} mensagens · ${connected} provedor(es) conectado(s)`
-                  : "Escolha um modelo para começar"}
+                : view === "council"
+                  ? "Várias IAs conversando para melhorar a resposta"
+                  : activeConversation
+                    ? `${activeConversation.messages.length} mensagens · ${connected} provedor(es) conectado(s)`
+                    : "Escolha um modelo para começar"}
             </span>
           </div>
 
@@ -676,6 +680,13 @@ export function App() {
                 onClick={() => setView("compare")}
               >
                 <Layers size={14} /> Comparar
+              </button>
+              <button
+                type="button"
+                className={view === "council" ? "active" : ""}
+                onClick={() => setView("council")}
+              >
+                <Users size={14} /> Conselho
               </button>
             </div>
             <button type="button" className="icon-btn" onClick={() => setSettingsOpen(true)} title="Configurações (Ctrl+,)">
@@ -711,6 +722,17 @@ export function App() {
               Criar conversa
             </button>
           </div>
+        ) : view === "council" ? (
+          <Council
+            providers={settings.providers}
+            keys={settings.keys}
+            models={models}
+            onLoadModels={loadModels}
+            onOpenSettings={() => setSettingsOpen(true)}
+            defaultModels={state.prefs.defaultModels}
+            lastProviderId={state.prefs.lastProviderId}
+            sendWithEnter={state.prefs.sendWithEnter}
+          />
         ) : (
           <Compare
             providers={settings.providers}
