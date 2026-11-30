@@ -19,6 +19,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { Compare } from "./components/Compare";
 import { SettingsPanel } from "./components/Settings";
+import { BrandMark } from "./components/BrandMark";
 import { Layers, Menu, Settings as SettingsIcon } from "./components/Icons";
 
 function pickProvider(settings: PublicSettings, prefs: Prefs): string {
@@ -543,7 +544,7 @@ export function App() {
   if (!window.epaminondas) {
     return (
       <div className="boot error">
-        <div className="hero-mark">E</div>
+        <BrandMark className="hero-mark" />
         <h1>Abra o Epaminondas pelo aplicativo</h1>
         <p>Esta janela precisa do processo principal do Electron. Rode <code>npm run dev</code>.</p>
       </div>
@@ -553,7 +554,7 @@ export function App() {
   if (!settings) {
     return (
       <div className="boot">
-        <div className="hero-mark pulse">E</div>
+        <BrandMark className="hero-mark" pulse />
         <p>Carregando Epaminondas…</p>
       </div>
     );

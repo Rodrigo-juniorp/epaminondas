@@ -3,6 +3,7 @@ import type { ChatEvent, ModelsState, ProviderInfo, Usage } from "../types";
 import { formatTokens, uid } from "../lib/state";
 import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
+import { BrandMark } from "./BrandMark";
 import { Check, Copy, Layers, Plus, Send, Stop, Trash, X } from "./Icons";
 
 type LaneStatus = "idle" | "streaming" | "done" | "error" | "aborted";
@@ -267,7 +268,7 @@ export function Compare({
                   </div>
                 ) : lane.status === "error" ? null : (
                   <div className="lane-idle">
-                    <span className="lane-idle-mark">E</span>
+                    <BrandMark className="lane-idle-mark" />
                     <p>Escolha um modelo e envie um pedido para comparar.</p>
                   </div>
                 )}

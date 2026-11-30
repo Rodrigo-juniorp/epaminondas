@@ -24,6 +24,28 @@
     providerChips: $$(".provider-strip .provider-chip").length,
   };
 
+  // 0) A marca precisa ser a imagem, carregada e cobrindo o quadrado.
+  const brandImg = $(".sidebar .brand-mark img");
+  const heroImg = $(".hero .hero-mark img");
+  const imgInfo = (img, el) => {
+    if (!img) return null;
+    const box = el.getBoundingClientRect();
+    const pic = img.getBoundingClientRect();
+    return {
+      src: img.getAttribute("src"),
+      loaded: img.complete && img.naturalWidth > 0,
+      natural: `${img.naturalWidth}x${img.naturalHeight}`,
+      cobre: Math.abs(pic.width - box.width) < 1.5 && Math.abs(pic.height - box.height) < 1.5,
+      radius: getComputedStyle(el).borderRadius,
+      box: rect(el),
+    };
+  };
+  report.brand = {
+    sidebar: imgInfo(brandImg, $(".sidebar .brand-mark")),
+    hero: imgInfo(heroImg, $(".hero .hero-mark")),
+  };
+  report.brokenImages = $$("img").filter((i) => !(i.complete && i.naturalWidth > 0)).length;
+
   // 1) Abre as configurações pelo botão da barra superior.
   const gear = $('.topbar-actions button[title^="Configurações"]');
   report.gearFound = !!gear;
@@ -50,6 +72,7 @@
     root: !!$(".compare"),
     lanes: $$(".lane").length,
     publishers: $$(".lane .model-trigger").length,
+    idleMarks: $$(".lane-idle-mark img").filter((i) => i.complete && i.naturalWidth > 0).length,
     overflow: overflow(),
   };
 

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { Conversation, ProviderInfo } from "../types";
 import { formatRelativeGroup } from "../lib/state";
 import { ChevronRight, Layers, Pencil, Plus, Search, Settings, Trash, X } from "./Icons";
+import { BrandMark } from "./BrandMark";
 
 interface Props {
   conversations: Conversation[];
@@ -76,7 +77,7 @@ export function Sidebar({
       <div className={`sidebar-scrim ${mobileOpen ? "show" : ""}`} onClick={onCloseMobile} />
       <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark">E</div>
+          <BrandMark />
           <div className="brand-text">
             <strong>Epaminondas</strong>
             <span>hub de IA · v{version}</span>

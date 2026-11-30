@@ -3,6 +3,7 @@ import type { Conversation, ModelsState, ProviderInfo } from "../types";
 import { Composer } from "./Composer";
 import { Message } from "./Message";
 import { ModelPicker } from "./ModelPicker";
+import { BrandMark } from "./BrandMark";
 import { Key, Sparkles } from "./Icons";
 
 interface Props {
@@ -93,7 +94,7 @@ export function ChatView({
       <div className="chat-scroll" ref={scrollRef}>
         {!hasMessages ? (
           <div className="hero">
-            <div className="hero-mark">E</div>
+            <BrandMark className="hero-mark" />
             <h1>Como posso ajudar hoje?</h1>
             <p className="hero-sub">
               Um só lugar para OpenRouter, OpenAI, Anthropic, Gemini, Groq e Ollama.
