@@ -49,6 +49,30 @@ npm run dist         # plataforma atual
 
 O instalador sai em `release/`.
 
+### Instalando no Windows (para aparecer na busca da barra de tarefas)
+
+Rodar com `npm run dev` **não** cria atalho, então o app não aparece na busca do Windows. Para isso é preciso instalar:
+
+```powershell
+npm run dist:win
+.\release\"Epaminondas Setup 1.0.0.exe"
+```
+
+O instalador é por usuário (não pede administrador), cria atalho na área de trabalho e no menu Iniciar, e registra o app com o AppUserModelID `com.rodrigojunior.epaminondas`. Depois de instalar, pesquisar “Epaminondas” na barra de tarefas mostra o app com o ícone correto.
+
+Se o ícone demorar a atualizar na busca, force a reconstrução do cache:
+
+```powershell
+ie4uinit.exe -show
+```
+
+Para trocar o ícone, gere os arquivos a partir de uma imagem quadrada (o script cria `build/icon.png` 512×512 e `build/icon.ico` com 16/24/32/48/64/128/256 px, com cantos arredondados):
+
+```powershell
+powershell -File scripts/make-icon.ps1 -Source C:\caminho\imagem.png
+npm run dist:win
+```
+
 ## Conectando os provedores
 
 Abra **Configurações** (ícone de engrenagem ou `Ctrl+,`), cole a chave e clique em **Salvar**. O botão **Testar conexão** confirma que a chave funciona e lista os modelos disponíveis.
@@ -99,7 +123,7 @@ src/
 scripts/
   dev.mjs        Vite + Electron em modo desenvolvimento
   ui-check.js    teste de fumaça da interface (DOM)
-  make-icon.ps1  gera o ícone do app
+  make-icon.ps1  gera icon.png + icon.ico a partir de uma imagem
 ```
 
 Formatos de API suportados:
