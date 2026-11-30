@@ -669,6 +669,8 @@ function toGeminiContents(messages) {
 }
 
 async function complete({ providerId, model, messages, system, temperature, maxTokens, tools, config, signal }) {
+  if (!Number.isFinite(maxTokens)) maxTokens = 4096;
+  maxTokens = Math.min(32000, Math.max(16, maxTokens));
   const provider = getProvider(providerId);
   const key = config.keys ? config.keys[providerId] : config.key;
   if (provider.requiresKey && !key) {

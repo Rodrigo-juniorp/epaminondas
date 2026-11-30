@@ -108,7 +108,7 @@ function normalizeChatRequest(payload) {
     messages,
     system: typeof payload.system === "string" ? payload.system.slice(0, 100_000) : "",
     temperature: Number.isFinite(payload.temperature) ? payload.temperature : 0.7,
-    maxTokens: Number.isFinite(payload.maxTokens) ? Math.min(32000, Math.max(16, payload.maxTokens)) : undefined,
+    maxTokens: Number.isFinite(payload.maxTokens) ? Math.min(32000, Math.max(16, payload.maxTokens)) : 4096,
     agent: payload.agent === true,
   };
 }
