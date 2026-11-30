@@ -1,0 +1,159 @@
+# Epaminondas
+
+**Um hub de IA para o seu desktop.** Converse com OpenRouter, OpenAI, Anthropic, Google Gemini, Groq e Ollama no mesmo lugar — troque de modelo no meio da conversa, compare respostas lado a lado e guarde suas chaves cifradas na máquina.
+
+![Tela inicial do Epaminondas](docs/screenshot.png)
+
+## Por que ele existe
+
+Cada provedor tem seu site, sua chave, seu limite e seu formato de API. O Epaminondas junta tudo em uma janela só:
+
+- **Seis provedores, uma interface.** OpenRouter (centenas de modelos com uma chave), OpenAI, Anthropic, Gemini, Groq e Ollama local.
+- **Streaming de verdade.** A resposta aparece conforme é gerada, com botão de parar.
+- **Catálogo de modelos ao vivo.** A lista vem da API de cada provedor (o OpenRouter lista ~470 modelos) e você ainda pode digitar qualquer ID manualmente.
+- **Modo comparar.** Envie o mesmo pedido para três modelos e veja as respostas em colunas, com tempo e tokens de cada um.
+- **Chaves protegidas.** Ficam cifradas pelo cofre do sistema (DPAPI no Windows, Keychain no macOS, libsecret no Linux). O renderer nunca vê a chave.
+- **Histórico local.** Conversas com busca, renomear, excluir e agrupamento por data. Nada vai para servidor nenhum além do provedor que você escolher.
+- **Detalhes que importam.** Markdown com realce de código e botão copiar, prompt de sistema por conversa, temperatura ajustável, regerar resposta, atalhos de teclado.
+
+## Requisitos
+
+- **Node.js 20+** (testado com Node 26)
+- Windows 10/11, macOS 12+ ou Linux com ambiente gráfico
+- Uma chave de pelo menos um provedor (exceto Ollama, que roda local)
+
+## Instalação
+
+```bash
+git clone https://github.com/Rodrigo-juniorp/epaminondas.git
+cd epaminondas
+npm install
+npm run dev
+```
+
+`npm run dev` sobe o Vite e abre o app com recarregamento automático.
+
+Para rodar a versão de produção compilada:
+
+```bash
+npm start
+```
+
+Para gerar o instalador:
+
+```bash
+npm run dist:win     # Windows (NSIS)
+npm run dist:linux   # AppImage
+npm run dist         # plataforma atual
+```
+
+O instalador sai em `release/`.
+
+## Conectando os provedores
+
+Abra **Configurações** (ícone de engrenagem ou `Ctrl+,`), cole a chave e clique em **Salvar**. O botão **Testar conexão** confirma que a chave funciona e lista os modelos disponíveis.
+
+| Provedor | Onde pegar a chave | Observações |
+| --- | --- | --- |
+| OpenRouter | <https://openrouter.ai/settings/keys> | Uma chave, centenas de modelos. O catálogo é público e aparece mesmo sem chave. |
+| OpenAI | <https://platform.openai.com/api-keys> | Modelos GPT, o-series etc. |
+| Anthropic | <https://console.anthropic.com/settings/keys> | Família Claude. |
+| Google Gemini | <https://aistudio.google.com/apikey> | API do Google AI Studio. |
+| Groq | <https://console.groq.com/keys> | Modelos abertos com inferência muito rápida. |
+| Ollama | <https://ollama.com/download> | Sem chave. Rode `ollama serve` e baixe um modelo com `ollama pull llama3.1`. |
+
+Cada provedor aceita um **endereço de API alternativo** (em “Endereço da API”), útil para proxies, gateways compatíveis ou um Ollama em outra máquina.
+
+## Atalhos
+
+| Atalho | Ação |
+| --- | --- |
+| `Enter` | Envia a mensagem (configurável) |
+| `Shift+Enter` | Quebra a linha |
+| `Ctrl+N` | Nova conversa |
+| `Ctrl+,` | Abrir configurações |
+| `Esc` | Fechar menus e janelas |
+
+## Como a segurança foi montada
+
+- **Processo principal apenas.** Todas as chamadas HTTP saem do processo principal do Electron. O renderer não tem `fetch` liberado: o `Content-Security-Policy` bloqueia conexões (`connect-src 'none'`).
+- **Chaves cifradas.** `safeStorage` usa o cofre do sistema operacional. O arquivo `epaminondas-config.json` fica na pasta de dados do app e guarda apenas o texto cifrado.
+- **Renderer isolado.** `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false` e uma API mínima exposta via `contextBridge`.
+- **Links seguros.** Qualquer link abre no navegador do sistema; só `http` e `https` são aceitos.
+- **Sem telemetria.** O app não envia nada para nós. O histórico fica no `localStorage` do próprio app.
+
+Se o cofre do sistema não estiver disponível (alguns Linux sem keyring), o app avisa e usa ofuscação local — evite usar em máquina compartilhada nesse caso.
+
+## Arquitetura
+
+```
+electron/
+  main.js        janela, IPC, ciclo de vida
+  preload.js     ponte segura (contextBridge)
+  providers.js   streaming e catálogos das 6 APIs
+  store.js       configuração e chaves cifradas
+src/
+  App.tsx        estado, streaming, conversas
+  components/    Chat, Comparar, Configurações, ModelPicker…
+  lib/           persistência local, hooks e utilidades
+scripts/
+  dev.mjs        Vite + Electron em modo desenvolvimento
+  ui-check.js    teste de fumaça da interface (DOM)
+  make-icon.ps1  gera o ícone do app
+```
+
+Formatos de API suportados:
+
+- **OpenAI-compatível** (`/chat/completions` com SSE): OpenAI, OpenRouter, Groq, Ollama
+- **Anthropic** (`/v1/messages`, eventos `content_block_delta`)
+- **Gemini** (`streamGenerateContent?alt=sse`)
+
+## Testes
+
+```bash
+npm run typecheck    # TypeScript estrito
+npm run build        # build de produção
+```
+
+Teste de fumaça da interface (roda com perfil isolado, sem tocar no seu histórico):
+
+```powershell
+$env:EPAMINONDAS_UI_CHECK="$PWD\scripts\ui-check.js"
+.\node_modules\.bin\electron.cmd .
+```
+
+O app imprime um JSON com medições de layout e o resultado das interações.
+
+## Problemas comuns
+
+**O `npm install` para em “install scripts not yet covered by allowScripts”.**
+O npm 11 bloqueia scripts de instalação por padrão. Libere só o necessário:
+
+```bash
+npm install-scripts approve electron
+npm install-scripts approve esbuild
+npm install-scripts approve electron-winstaller
+```
+
+Se o binário do Electron ainda não existir, rode `node node_modules/electron/install.js`.
+
+**O Electron baixou, mas `node_modules/electron/dist` só tem a pasta `locales`.**
+A extração do ZIP falhou (comum em caminhos com acentos no Windows). Extraia manualmente:
+
+```powershell
+$zip = Get-ChildItem "$env:LOCALAPPDATA\electron\Cache" -Recurse -Filter "electron-v*-win32-x64.zip" | Select-Object -First 1
+tar -xf $zip.FullName -C .\node_modules\electron\dist
+Set-Content -NoNewline .\node_modules\electron\path.txt "electron.exe"
+```
+
+**“Nada escutando em http://localhost:11434”.** O Ollama não está rodando. Abra o app do Ollama ou execute `ollama serve`.
+
+**Erro 401 / 402 / 429.** 401 é chave inválida; 402 é falta de créditos no provedor; 429 é limite de requisições — espere alguns segundos ou troque de modelo.
+
+**Aviso do Windows ao instalar.** O instalador não é assinado digitalmente; o SmartScreen pode pedir confirmação.
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).
+
+Feito por [Rodrigo Junior](https://github.com/Rodrigo-juniorp).
