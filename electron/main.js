@@ -280,7 +280,15 @@ async function runAgent(request, sender, config, signal) {
 // IPC
 // ---------------------------------------------------------------------------
 
-ipcMain.handle("window:minimize", () => { if (mainWindow) mainWindow.minimize(); return true; });\nipcMain.handle("window:maximize", () => {\n  if (!mainWindow) return false;\n  if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();\n  return mainWindow.isMaximized();\n});\nipcMain.handle("window:close", () => { if (mainWindow) mainWindow.close(); return true; });\nipcMain.handle("window:isMaximized", () => (mainWindow ? mainWindow.isMaximized() : false));\n
+ipcMain.handle("window:minimize", () => { if (mainWindow) mainWindow.minimize(); return true; });
+ipcMain.handle("window:maximize", () => {
+  if (!mainWindow) return false;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();
+  return mainWindow.isMaximized();
+});
+ipcMain.handle("window:close", () => { if (mainWindow) mainWindow.close(); return true; });
+ipcMain.handle("window:isMaximized", () => (mainWindow ? mainWindow.isMaximized() : false));
+ipcMain.handle("app:info", () => ({
   version: app.getVersion(),
   electron: process.versions.electron,
   chrome: process.versions.chrome,
