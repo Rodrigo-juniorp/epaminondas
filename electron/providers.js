@@ -526,11 +526,10 @@ async function listModels(providerId, config) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Entrada principal
-// ---------------------------------------------------------------------------
+async function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+function isInFlightCreditError(msg) { return /in-flight/i.test(String(msg || "")); }
 
-async function stream({ providerId, model, messages, system, temperature, maxTokens, config, signal, emit }) {
+async function streamOnce({ providerId, model, messages, system, temperature, maxTokens, config, signal, emit }) {
   const provider = getProvider(providerId);
   const key = config.keys?.[providerId] || "";
   if (provider.requiresKey && !key) {
@@ -576,9 +575,23 @@ async function stream({ providerId, model, messages, system, temperature, maxTok
   return { usage };
 }
 
-// ---------------------------------------------------------------------------
-// Chamada única (sem streaming) com suporte a ferramentas — usada pelo agente.
-// ---------------------------------------------------------------------------
+async function stream({ providerId, model, messages, system, temperature, maxTokens, config, signal, emit }) {
+  // Retry em caso de 402 por requisições em voo (OpenRouter reserva créditos).
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await streamOnce({ providerId, model, messages, system, temperature, maxTokens, config, signal, emit });
+    } catch (err) {
+      lastErr = err;
+      if (isInFlightCreditError(err?.message) && attempt < 2) {
+        await sleep(2000 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
 
 function toOpenAITools(tools) {
   return (tools || []).map((t) => ({
@@ -668,7 +681,7 @@ function toGeminiContents(messages) {
   return out;
 }
 
-async function complete({ providerId, model, messages, system, temperature, maxTokens, tools, config, signal }) {
+async function completeOnce({ providerId, model, messages, system, temperature, maxTokens, tools, config, signal }) {
   if (!Number.isFinite(maxTokens)) maxTokens = 4096;
   maxTokens = Math.min(32000, Math.max(16, maxTokens));
   const provider = getProvider(providerId);
@@ -802,6 +815,21 @@ async function complete({ providerId, model, messages, system, temperature, maxT
     if (err.name === "AbortError") return { ok: false, text: "", toolCalls: [], error: "Cancelado." };
     return { ok: false, text: "", toolCalls: [], error: err.message || describeNetworkError(err, provider) };
   }
+}
+
+async function complete({ providerId, model, messages, system, temperature, maxTokens, tools, config, signal }) {
+  let lastResult = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await completeOnce({ providerId, model, messages, system, temperature, maxTokens, tools, config, signal });
+    if (result.ok) return result;
+    lastResult = result;
+    if (isInFlightCreditError(result.error) && attempt < 2) {
+      await sleep(2000 * (attempt + 1));
+      continue;
+    }
+    return result;
+  }
+  return lastResult;
 }
 
 module.exports = {
