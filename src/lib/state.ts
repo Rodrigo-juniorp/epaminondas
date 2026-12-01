@@ -12,6 +12,7 @@ export const DEFAULT_PREFS: Prefs = {
   sidebarCollapsed: false,
   defaultModels: {},
   lastProviderId: "openrouter",
+  autoApprove: false,
 };
 
 export function emptyState(): PersistedState {

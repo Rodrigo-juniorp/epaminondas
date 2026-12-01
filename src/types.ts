@@ -48,6 +48,7 @@ export interface Prefs {
   sidebarCollapsed: boolean;
   defaultModels: Record<string, string>;
   lastProviderId: string;
+  autoApprove?: boolean;
 }
 
 export interface PersistedState {
@@ -116,6 +117,7 @@ export interface ChatStartPayload {
   temperature?: number;
   maxTokens?: number;
   agent?: boolean;
+  autoApprove?: boolean;
 }
 
 export type ChatEvent =

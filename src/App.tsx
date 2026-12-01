@@ -347,6 +347,7 @@ export function App() {
           system: conv.system,
           temperature: conv.temperature,
           agent: conv.agent,
+          autoApprove: state.prefs.autoApprove === true,
         });
       } catch (err) {
         clearStream(requestId, convId);

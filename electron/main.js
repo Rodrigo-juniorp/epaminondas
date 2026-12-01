@@ -110,6 +110,7 @@ function normalizeChatRequest(payload) {
     temperature: Number.isFinite(payload.temperature) ? payload.temperature : 0.7,
     maxTokens: Number.isFinite(payload.maxTokens) ? Math.min(32000, Math.max(16, payload.maxTokens)) : 4096,
     agent: payload.agent === true,
+    autoApprove: payload.autoApprove === true,
   };
 }
 
@@ -200,7 +201,7 @@ async function runAgent(request, sender, config, signal) {
           if (!tool) {
             output = { ok: false, error: `Ferramenta desconhecida: ${tc.name}` };
             sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: false, error: output.error });
-          } else if (tool.dangerous) {
+          } else if (tool.dangerous && !request.autoApprove) {
             sendEvent(sender, {
               requestId: request.requestId,
               type: "approval",

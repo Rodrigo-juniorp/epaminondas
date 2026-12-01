@@ -254,6 +254,17 @@ export function SettingsPanel({
                 onChange={(e) => onPrefs({ sendWithEnter: e.target.checked })}
               />
             </label>
+            <label className="toggle-row">
+              <span>
+                <strong>Aprovar ações perigosas automaticamente</strong>
+                <small>Quando ativo, o agente executa comandos, escrita de arquivos e apps sem pedir confirmação. Use com cuidado.</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(prefs.autoApprove)}
+                onChange={(e) => onPrefs({ autoApprove: e.target.checked })}
+              />
+            </label>
           </section>
 
           <section className="provider-card">
