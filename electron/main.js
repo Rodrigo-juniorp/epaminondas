@@ -123,6 +123,7 @@ function describeTool(tc) {
   if (tc.name === "delete_path") return `Excluir: ${args.path}`;
   if (tc.name === "move_path") return `Mover: ${args.from} -> ${args.to}`;
   if (tc.name === "make_directory") return `Criar pasta: ${args.path}`;
+  if (tc.name === "change_directory") return `Mudar diretório: ${args.path}`;
   if (tc.name === "write_clipboard") return `Escrever na área de transferência (${String(args.text ?? "").length} caracteres)`;
   if (tc.name === "open_app") return `Abrir aplicativo: ${args.name}`;
   if (tc.name === "send_keys") return `Enviar teclas: ${args.keys}`;
@@ -137,13 +138,15 @@ function formatToolResult(output) {
 
 async function runAgent(request, sender, config, signal) {
   const startedAt = Date.now();
+  let workingDir = tools.HOME || require("node:os").homedir();
   sendEvent(sender, { requestId: request.requestId, type: "queued" });
   sendEvent(sender, { requestId: request.requestId, type: "start", provider: request.providerId, model: request.model });
 
   const systemBase = request.system?.trim() || "";
   const agentSystem = (systemBase ? systemBase + "\n\n" : "") +
     "Você é o Epaminondas em MODO AGENTE. Você pode controlar o computador do usuário através de ferramentas.\n\n" +
-    "Ferramentas disponíveis: run_command (PowerShell no Windows/bash no Linux/macOS), read_file, write_file, edit_file, list_directory, find_files, search_text, delete_path, move_path, make_directory, read_clipboard, write_clipboard, open_url, open_app, send_keys (Windows), get_system_info.\n\n" +
+    "Ferramentas disponíveis: run_command (PowerShell no Windows/bash no Linux/macOS), read_file, write_file, edit_file, list_directory, find_files, search_text, delete_path, move_path, make_directory, change_directory, read_clipboard, write_clipboard, open_url, open_app, send_keys (Windows), get_system_info.\n\n" +
+    "Diretório de trabalho inicial: " + workingDir + "\n\n" +
     "Como agir:\n" +
     "- Entenda o pedido e execute com ferramentas, sem pedir ao usuário passos que você mesmo pode fazer.\n" +
     "- Para tarefas no PC, prefira run_command quando for mais eficiente (git, npm, python, processos, arquivos, apps, configurações).\n" +
@@ -152,6 +155,7 @@ async function runAgent(request, sender, config, signal) {
     "- Seja claro e objetivo. Explique brevemente o que está fazendo.\n" +
     "- Ações perigosas pedem confirmação automática; quando pedir, descreva bem o que será feito.\n" +
     "- Se uma ferramenta falhar, leia o erro e tente outra abordagem.\n" +
+    "- Use change_directory para mudar o diretório de trabalho persistente entre comandos.\n" +
     "- Responda em português salvo pedido diferente.";
 
   const messages = [
@@ -219,11 +223,25 @@ async function runAgent(request, sender, config, signal) {
               output = { ok: false, output: "", error: "Ação cancelada pelo usuário." };
               sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: false, error: "Cancelado pelo usuário." });
             } else {
-              output = await tool.run(tc.args || {});
+              const args = { ...(tc.args || {}) };
+            if (tc.name === "run_command" && !args.cwd) args.cwd = workingDir;
+            output = await tool.run(args);
+            if (tc.name === "change_directory" && output && output.ok) {
+              const m = String(output.output || "").match(/Diretório de trabalho: (.+)/);
+              if (m) workingDir = m[1].trim();
+              messages.push({ role: "system", content: `Diretório de trabalho atual: ${workingDir}` });
+            }
               sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
             }
           } else {
-            output = await tool.run(tc.args || {});
+            const args = { ...(tc.args || {}) };
+            if (tc.name === "run_command" && !args.cwd) args.cwd = workingDir;
+            output = await tool.run(args);
+            if (tc.name === "change_directory" && output && output.ok) {
+              const m = String(output.output || "").match(/Diretório de trabalho: (.+)/);
+              if (m) workingDir = m[1].trim();
+              messages.push({ role: "system", content: `Diretório de trabalho atual: ${workingDir}` });
+            }
             sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
           }
 

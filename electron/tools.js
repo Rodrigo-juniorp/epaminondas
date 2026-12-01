@@ -379,6 +379,22 @@ const TOOLS = [
     },
   },
   {
+    name: "change_directory",
+    description: "Muda o diretório de trabalho persistente do agente. Comandos subsequentes (run_command sem cwd) usarão este diretório.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Caminho do diretório." } }, required: ["path"] },
+    dangerous: false,
+    async run({ path: p }) {
+      try {
+        const full = safePath(p);
+        const stat = await fs.stat(full);
+        if (!stat.isDirectory()) return { ok: false, error: "Não é um diretório." };
+        return { ok: true, output: `Diretório de trabalho: ${full}` };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
     name: "open_url",
     description: "Abre uma URL no navegador padrão do sistema.",
     parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },

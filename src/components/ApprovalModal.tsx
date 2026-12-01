@@ -17,6 +17,7 @@ const ICONS: Record<string, typeof Layers> = {
   delete_path: Trash,
   move_path: Send,
   make_directory: Settings,
+  change_directory: Settings,
   write_clipboard: Settings,
   open_app: Send,
   send_keys: Info,
