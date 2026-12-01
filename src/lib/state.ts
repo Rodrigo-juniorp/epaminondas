@@ -29,7 +29,7 @@ export function newConversation(providerId: string, model: string): Conversation
     model,
     system: "",
     temperature: 0.7,
-    agent: false,
+    agent: true,
     messages: [],
   };
 }

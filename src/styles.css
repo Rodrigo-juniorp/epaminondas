@@ -172,8 +172,24 @@ pre code.hljs{display:block;overflow-x:auto;padding:1em}code.hljs{padding:3px 5p
   .council-participants,
   .council-composer,
   .council-results {
-    padding-left: 14px;
-    padding-right: 14px;
   }
+}
+
+.agent-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: 8px;
+  background: var(--surface-2, #161a22);
+  font-size: 13px;
+  color: var(--text-muted, #a0a8b8);
+}
+.agent-banner .btn.tiny {
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 

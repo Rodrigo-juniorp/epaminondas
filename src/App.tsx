@@ -563,7 +563,7 @@ export function App() {
         model,
         system: "",
         temperature: 0.7,
-        agent: false,
+        agent: true,
         messages: [
           { id: uid(), role: "user", content: prompt, createdAt: now },
           {
@@ -661,9 +661,9 @@ export function App() {
                 type="button"
                 className={`ghost-btn ${activeConversation.agent ? "active" : ""}`}
                 onClick={() => toggleAgent(activeConversation.id)}
-                title={activeConversation.agent ? "Modo agente ativo" : "Ativar modo agente"}
+                title={activeConversation.agent ? "Modo agente ativo (clique para desativar)" : "Ativar modo agente (acesso ao PC)"}
               >
-                <Sparkles size={14} /> Agente
+                <Sparkles size={14} /> {activeConversation.agent ? "Agente ativo" : "Ativar Agente"}
               </button>
             )}
             <div className="view-switch">

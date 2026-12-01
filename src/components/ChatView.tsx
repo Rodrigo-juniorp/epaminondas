@@ -183,6 +183,13 @@ export function ChatView({
       </div>
 
       <div className="chat-composer">
+        {!agent && (
+          <div className="agent-banner">
+            <Sparkles size={14} />
+            <span>Modo agente desativado. Ative para dar acesso ao PC (arquivos, terminal, apps).</span>
+            <button type="button" className="btn tiny" onClick={onToggleAgent}>Ativar Agente</button>
+          </div>
+        )}
         <Composer
           value={draft}
           onChange={setDraft}
