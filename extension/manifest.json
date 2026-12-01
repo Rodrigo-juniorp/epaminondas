@@ -18,8 +18,7 @@
     "default_path": "sidepanel.html"
   },
   "action": {
-    "default_title": "Epaminondas",
-    "default_popup": "popup.html"
+    "default_title": "Epaminondas"
   },
   "content_scripts": [
     {

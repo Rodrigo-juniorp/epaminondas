@@ -1,7 +1,7 @@
 const SERVER = "http://127.0.0.1:47821";
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 });
 
 chrome.action.onClicked.addListener(async (tab) => {
