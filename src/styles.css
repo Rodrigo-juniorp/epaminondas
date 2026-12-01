@@ -193,3 +193,30 @@ pre code.hljs{display:block;overflow-x:auto;padding:1em}code.hljs{padding:3px 5p
   font-size: 12px;
 }
 
+
+.titlebar {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #0b0d12;
+  border-bottom: 1px solid #1a1f2b;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+.titlebar-drag { flex: 1; height: 100%; }
+.titlebar-controls { display: flex; -webkit-app-region: no-drag; }
+.titlebar-btn {
+  width: 46px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: #e6e8ee;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.titlebar-btn:hover { background: rgba(255, 255, 255, 0.08); }
+.titlebar-btn.close:hover { background: #e81123; color: #fff; }

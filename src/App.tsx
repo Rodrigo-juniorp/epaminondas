@@ -616,6 +616,14 @@ export function App() {
 
   return (
     <div className="app">
+      <div className="titlebar">
+        <div className="titlebar-drag" />
+        <div className="titlebar-controls">
+          <button type="button" className="titlebar-btn" title="Minimizar" onClick={() => void window.epaminondas?.minimizeWindow()}>─</button>
+          <button type="button" className="titlebar-btn" title="Maximizar" onClick={() => void window.epaminondas?.maximizeWindow()}>□</button>
+          <button type="button" className="titlebar-btn close" title="Fechar" onClick={() => void window.epaminondas?.closeWindow()}>✕</button>
+        </div>
+      </div>
       <Sidebar
         conversations={state.conversations}
         activeId={state.activeId}

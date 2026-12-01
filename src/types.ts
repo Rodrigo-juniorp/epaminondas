@@ -149,6 +149,10 @@ declare global {
       onChatEvent(callback: (event: ChatEvent) => void): () => void;
       openExternal(url: string): Promise<boolean>;
       copyText(text: string): Promise<boolean>;
+      minimizeWindow(): Promise<boolean>;
+      maximizeWindow(): Promise<boolean>;
+      closeWindow(): Promise<boolean>;
+      isMaximized(): Promise<boolean>;
       appInfo(): Promise<AppInfo>;
     };
   }

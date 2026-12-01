@@ -20,5 +20,9 @@ contextBridge.exposeInMainWorld("epaminondas", {
   onChatEvent: listen,
   openExternal: (url) => ipcRenderer.invoke("shell:open", { url }),
   copyText: (text) => ipcRenderer.invoke("clipboard:write", { text }),
+  minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
+  maximizeWindow: () => ipcRenderer.invoke("window:maximize"),
+  closeWindow: () => ipcRenderer.invoke("window:close"),
+  isMaximized: () => ipcRenderer.invoke("window:isMaximized"),
   appInfo: () => ipcRenderer.invoke("app:info"),
 });

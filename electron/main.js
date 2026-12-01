@@ -36,7 +36,8 @@ function createWindow() {
     backgroundColor: "#0b0d12",
     autoHideMenuBar: true,
     title: "Epaminondas",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    frame: false,
+    titleBarStyle: "hidden",
     icon: path.join(__dirname, "..", "build", "icon.png"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -279,7 +280,7 @@ async function runAgent(request, sender, config, signal) {
 // IPC
 // ---------------------------------------------------------------------------
 
-ipcMain.handle("app:info", () => ({
+ipcMain.handle("window:minimize", () => { if (mainWindow) mainWindow.minimize(); return true; });\nipcMain.handle("window:maximize", () => {\n  if (!mainWindow) return false;\n  if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();\n  return mainWindow.isMaximized();\n});\nipcMain.handle("window:close", () => { if (mainWindow) mainWindow.close(); return true; });\nipcMain.handle("window:isMaximized", () => (mainWindow ? mainWindow.isMaximized() : false));\n
   version: app.getVersion(),
   electron: process.versions.electron,
   chrome: process.versions.chrome,
