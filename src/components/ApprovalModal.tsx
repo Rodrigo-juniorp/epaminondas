@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Info, Layers, Settings, Send, X } from "./Icons";
+import { Info, Layers, Pencil, Search, Send, Settings, Trash, X } from "./Icons";
 
 interface Props {
   open: boolean;
@@ -13,8 +13,14 @@ interface Props {
 const ICONS: Record<string, typeof Layers> = {
   run_command: Layers,
   write_file: Settings,
+  edit_file: Pencil,
+  delete_path: Trash,
+  move_path: Send,
+  make_directory: Settings,
+  write_clipboard: Settings,
   open_app: Send,
   send_keys: Info,
+  search_text: Search,
 };
 
 export function ApprovalModal({ open, name, description, args, onApprove, onReject }: Props) {

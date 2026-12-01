@@ -7,9 +7,10 @@
 
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
+const fssync = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
-const { app, shell } = require("electron");
+const { app, shell, clipboard } = require("electron");
 
 const HOME = os.homedir();
 
@@ -26,17 +27,60 @@ function safePath(p) {
   return resolved;
 }
 
+function globToRegex(glob) {
+  let re = "";
+  let i = 0;
+  while (i < glob.length) {
+    const c = glob[i];
+    if (c === "*") {
+      if (glob[i + 1] === "*") {
+        re += ".*";
+        i += 2;
+        if (glob[i] === "/" || glob[i] === "\\") i++;
+        continue;
+      }
+      re += "[^/\\\\]*";
+      i++;
+      continue;
+    }
+    if (c === "?") { re += "[^/\\\\]"; i++; continue; }
+    if ("/\\.^$+{}()|[]".includes(c)) re += "\\" + c;
+    else re += c;
+    i++;
+  }
+  return new RegExp("^" + re + "$", "i");
+}
+
+async function walkDir(root, max = 800) {
+  const out = [];
+  const stack = [root];
+  while (stack.length && out.length < max) {
+    const dir = stack.pop();
+    let entries;
+    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (out.length >= max) break;
+      if (e.name === "node_modules" || e.name === ".git" || e.name === "dist" || e.name === "build" || e.name === ".next") continue;
+      const full = path.join(dir, e.name);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      if (e.isDirectory()) { out.push(rel + "/"); stack.push(full); }
+      else out.push(rel);
+    }
+  }
+  return out;
+}
+
 const TOOLS = [
   {
     name: "run_command",
     description:
-      "Executa um comando no terminal (PowerShell no Windows, bash no Linux/macOS). Use para instalar programas, rodar scripts, consultar o sistema. A saída é capturada e devolvida.",
+      "Executa um comando no terminal do sistema (PowerShell no Windows, bash no Linux/macOS). Use para instalar pacotes, rodar scripts, git, build, listar processos, abrir arquivos, consultas do sistema, etc. Retorna stdout/stderr e código de saída.",
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "Comando a executar." },
         cwd: { type: "string", description: "Diretório de trabalho (opcional; padrão: home do usuário)." },
-        timeout: { type: "number", description: "Timeout em ms (máx 300000)." },
+        timeout: { type: "number", description: "Timeout em ms (padrão 120000, máx 300000)." },
       },
       required: ["command"],
     },
@@ -47,7 +91,7 @@ const TOOLS = [
       return new Promise((resolve) => {
         const isWin = process.platform === "win32";
         const sh = isWin ? "powershell.exe" : "bash";
-        const args = isWin ? ["-NoProfile", "-Command", command] : ["-c", command];
+        const args = isWin ? ["-NoProfile", "-NonInteractive", "-Command", command] : ["-c", command];
         const child = spawn(sh, args, { cwd: workdir, windowsHide: true, env: process.env });
         let stdout = "", stderr = "";
         const ms = Math.min(Math.max(Number(timeout) || 120000, 1000), 300000);
@@ -65,10 +109,10 @@ const TOOLS = [
   },
   {
     name: "read_file",
-    description: "Lê o conteúdo de um arquivo de texto (UTF-8).",
+    description: "Lê o conteúdo de um arquivo de texto (UTF-8). Use para inspecionar arquivos antes de editar.",
     parameters: {
       type: "object",
-      properties: { path: { type: "string", description: "Caminho do arquivo." }, maxChars: { type: "number" } },
+      properties: { path: { type: "string", description: "Caminho do arquivo (absoluto ou relativo ao home)." }, maxChars: { type: "number", description: "Limite de caracteres (padrão 20000)." } },
       required: ["path"],
     },
     dangerous: false,
@@ -80,7 +124,7 @@ const TOOLS = [
         if (stat.size > 5 * 1024 * 1024) return { ok: false, error: "Arquivo maior que 5 MB; recusei por segurança." };
         const buf = await fs.readFile(full);
         const text = buf.toString("utf8");
-        return { ok: true, output: truncate(text, Math.min(maxChars || 20000, 50000)) };
+        return { ok: true, output: truncate(text, Math.min(Number(maxChars) || 20000, 50000)) };
       } catch (err) {
         return { ok: false, error: err.message };
       }
@@ -88,7 +132,7 @@ const TOOLS = [
   },
   {
     name: "write_file",
-    description: "Cria ou sobrescreve um arquivo de texto (UTF-8). Cria diretórios intermediários se necessário.",
+    description: "Cria ou sobrescreve um arquivo de texto (UTF-8). Cria diretórios intermediários se necessário. Prefira edit_file para mudanças pequenas em arquivos existentes.",
     parameters: {
       type: "object",
       properties: {
@@ -103,9 +147,44 @@ const TOOLS = [
       try {
         const full = safePath(p);
         await fs.mkdir(path.dirname(full), { recursive: true });
-        if (append) await fs.appendFile(full, content, "utf8");
-        else await fs.writeFile(full, content, "utf8");
-        return { ok: true, output: `Arquivo salvo: ${full} (${String(content).length} caracteres)` };
+        if (append) await fs.appendFile(full, String(content ?? ""), "utf8");
+        else await fs.writeFile(full, String(content ?? ""), "utf8");
+        return { ok: true, output: `Arquivo salvo: ${full} (${String(content ?? "").length} caracteres)` };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
+    name: "edit_file",
+    description: "Edita um arquivo existente substituindo um trecho exato (old_string) por outro (new_string). Use para mudanças cirúrgicas. O old_string deve existir no arquivo.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Caminho do arquivo." },
+        old_string: { type: "string", description: "Trecho exato a substituir." },
+        new_string: { type: "string", description: "Novo trecho." },
+        replace_all: { type: "boolean", description: "Se true, substitui todas as ocorrências." },
+      },
+      required: ["path", "old_string", "new_string"],
+    },
+    dangerous: true,
+    async run({ path: p, old_string, new_string, replace_all }) {
+      try {
+        const full = safePath(p);
+        const text = await fs.readFile(full, "utf8");
+        const oldStr = String(old_string ?? "");
+        const newStr = String(new_string ?? "");
+        if (oldStr === newStr) return { ok: false, error: "old_string e new_string são iguais." };
+        if (!text.includes(oldStr)) return { ok: false, error: "old_string não encontrado no arquivo. Leia o arquivo e tente novamente com o trecho exato." };
+        if (!replace_all) {
+          const first = text.indexOf(oldStr);
+          const second = text.indexOf(oldStr, first + oldStr.length);
+          if (second !== -1) return { ok: false, error: "old_string aparece mais de uma vez; inclua mais contexto ou use replace_all=true." };
+        }
+        const next = replace_all ? text.split(oldStr).join(newStr) : text.replace(oldStr, newStr);
+        await fs.writeFile(full, next, "utf8");
+        return { ok: true, output: `Arquivo editado: ${full}` };
       } catch (err) {
         return { ok: false, error: err.message };
       }
@@ -113,28 +192,190 @@ const TOOLS = [
   },
   {
     name: "list_directory",
-    description: "Lista arquivos e pastas de um diretório com tamanhos.",
+    description: "Lista arquivos e pastas de um diretório.",
     parameters: {
       type: "object",
-      properties: { path: { type: "string" }, recursive: { type: "boolean" } },
+      properties: {
+        path: { type: "string", description: "Diretório (padrão: home do usuário)." },
+        depth: { type: "number", description: "Profundidade (1 = só diretório atual, padrão 1, máx 4)." },
+      },
       required: [],
     },
     dangerous: false,
-    async run({ path: p, recursive }) {
+    async run({ path: p, depth }) {
       try {
-        const full = safePath(p || ".");
-        const entries = await fs.readdir(full, { withFileTypes: true });
+        const full = safePath(p || HOME);
+        const maxDepth = Math.min(Math.max(Number(depth) || 1, 1), 4);
         const lines = [];
-        for (const e of entries.slice(0, 200)) {
-          let size = "";
-          try { if (e.isFile()) { const st = await fs.stat(path.join(full, e.name)); size = ` (${st.size} B)`; } } catch {}
-          lines.push(`${e.isDirectory() ? "[pasta]" : "[arquivo]"} ${e.name}${size}`);
+        async function walk(dir, d, prefix) {
+          let entries;
+          try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+          entries.sort((a, b) => a.name.localeCompare(b.name));
+          for (const e of entries.slice(0, 300)) {
+            if (lines.length >= 400) return;
+            const mark = e.isDirectory() ? "[pasta]" : "[arquivo]";
+            lines.push(`${prefix}${mark} ${e.name}`);
+            if (e.isDirectory() && d < maxDepth) {
+              if (["node_modules", ".git", "dist", "build"].includes(e.name)) continue;
+              await walk(path.join(dir, e.name), d + 1, prefix + "  ");
+            }
+          }
         }
-        if (entries.length > 200) lines.push(`… e mais ${entries.length - 200} itens`);
+        await walk(full, 1, "");
         return { ok: true, output: lines.join("\n") || "(pasta vazia)" };
       } catch (err) {
         return { ok: false, error: err.message };
       }
+    },
+  },
+  {
+    name: "find_files",
+    description: "Busca arquivos por padrão glob (ex.: **/*.ts, src/**/*.py).",
+    parameters: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "Padrão glob." },
+        path: { type: "string", description: "Diretório base (padrão: home)." },
+      },
+      required: ["pattern"],
+    },
+    dangerous: false,
+    async run({ pattern, path: p }) {
+      try {
+        const base = safePath(p || HOME);
+        const rx = globToRegex(String(pattern || "*").replace(/\\/g, "/"));
+        const files = await walkDir(base, 1200);
+        const matched = files.filter((f) => rx.test(f) || rx.test(f.split("/").pop() || "")).slice(0, 200);
+        return { ok: true, output: matched.join("\n") || "(nenhum arquivo encontrado)" };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
+    name: "search_text",
+    description: "Busca texto dentro de arquivos em um diretório (grep simples). Útil para localizar código, strings ou configurações.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Texto ou regex simples a procurar." },
+        path: { type: "string", description: "Diretório base (padrão: home)." },
+        include: { type: "string", description: "Filtro de extensão/nome, ex.: .ts ou config" },
+      },
+      required: ["query"],
+    },
+    dangerous: false,
+    async run({ query, path: p, include }) {
+      try {
+        const base = safePath(p || HOME);
+        const q = String(query || "");
+        if (!q) return { ok: false, error: "query vazia." };
+        let rx;
+        try { rx = new RegExp(q, "i"); } catch { rx = null; }
+        const files = await walkDir(base, 1200);
+        const inc = String(include || "").toLowerCase();
+        const hits = [];
+        for (const rel of files) {
+          if (hits.length >= 80) break;
+          if (rel.endsWith("/")) continue;
+          if (inc && !rel.toLowerCase().includes(inc)) continue;
+          const full = path.join(base, rel);
+          let stat;
+          try { stat = await fs.stat(full); } catch { continue; }
+          if (!stat.isFile() || stat.size > 512 * 1024) continue;
+          let text;
+          try { text = await fs.readFile(full, "utf8"); } catch { continue; }
+          const lines = text.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const ok = rx ? rx.test(line) : line.toLowerCase().includes(q.toLowerCase());
+            if (ok) {
+              hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 220)}`);
+              if (hits.length >= 80) break;
+            }
+          }
+        }
+        return { ok: true, output: hits.join("\n") || "(nenhuma ocorrência encontrada)" };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
+    name: "delete_path",
+    description: "Exclui um arquivo ou pasta. Use com cuidado.",
+    parameters: {
+      type: "object",
+      properties: { path: { type: "string", description: "Caminho a excluir." } },
+      required: ["path"],
+    },
+    dangerous: true,
+    async run({ path: p }) {
+      try {
+        const full = safePath(p);
+        const stat = await fs.lstat(full);
+        await fs.rm(full, { recursive: stat.isDirectory(), force: false });
+        return { ok: true, output: `Excluído: ${full}` };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
+    name: "move_path",
+    description: "Move ou renomeia arquivo/pasta.",
+    parameters: {
+      type: "object",
+      properties: {
+        from: { type: "string" },
+        to: { type: "string" },
+      },
+      required: ["from", "to"],
+    },
+    dangerous: true,
+    async run({ from, to }) {
+      try {
+        const src = safePath(from);
+        const dst = safePath(to);
+        await fs.mkdir(path.dirname(dst), { recursive: true });
+        await fs.rename(src, dst);
+        return { ok: true, output: `Movido: ${src} -> ${dst}` };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
+    name: "make_directory",
+    description: "Cria um diretório (e pais, se necessário).",
+    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+    dangerous: true,
+    async run({ path: p }) {
+      try {
+        const full = safePath(p);
+        await fs.mkdir(full, { recursive: true });
+        return { ok: true, output: `Diretório criado: ${full}` };
+      } catch (err) { return { ok: false, error: err.message }; }
+    },
+  },
+  {
+    name: "read_clipboard",
+    description: "Lê o texto atual da área de transferência do sistema.",
+    parameters: { type: "object", properties: {} },
+    dangerous: false,
+    async run() {
+      try { return { ok: true, output: truncate(clipboard.readText() || "(vazio)", 20000) }; }
+      catch (err) { return { ok: false, error: err.message }; }
+    },
+  },
+  {
+    name: "write_clipboard",
+    description: "Escreve texto na área de transferência do sistema.",
+    parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+    dangerous: true,
+    async run({ text }) {
+      try { clipboard.writeText(String(text ?? "")); return { ok: true, output: "Texto copiado para a área de transferência." }; }
+      catch (err) { return { ok: false, error: err.message }; }
     },
   },
   {
@@ -155,12 +396,12 @@ const TOOLS = [
   },
   {
     name: "open_app",
-    description: "Abre um aplicativo instalado (por nome ou caminho). Ex.: 'notepad', 'code', 'whatsapp'.",
+    description: "Abre um aplicativo instalado (por nome ou caminho). Ex.: 'notepad', 'code', 'chrome', 'calc'. No Windows, usa o registro do sistema/Start.",
     parameters: { type: "object", properties: { name: { type: "string" }, args: { type: "array", items: { type: "string" } } }, required: ["name"] },
     dangerous: true,
     async run({ name, args }) {
       try {
-        const a = Array.isArray(args) ? args : [];
+        const a = Array.isArray(args) ? args.map(String) : [];
         if (process.platform === "win32") {
           const child = spawn("cmd.exe", ["/c", "start", "", String(name), ...a], { detached: true, stdio: "ignore", windowsHide: true });
           child.unref();
@@ -179,7 +420,7 @@ const TOOLS = [
   },
   {
     name: "send_keys",
-    description: "Envia teclas para a janela ativa (Windows SendKeys). Ex.: '^c' copia, '%{F4}' fecha. Use com cuidado.",
+    description: "Envia teclas para a janela ativa (Windows). Ex.: '^c' copia, '^v' cola, '%{F4}' fecha janela, '{ENTER}'. Use com cuidado.",
     parameters: { type: "object", properties: { keys: { type: "string" } }, required: ["keys"] },
     dangerous: true,
     async run({ keys }) {
@@ -196,7 +437,7 @@ const TOOLS = [
   },
   {
     name: "get_system_info",
-    description: "Retorna informações do sistema: SO, arquitetura, usuário, home, node.",
+    description: "Retorna informações do sistema: SO, arquitetura, usuário, home, versões.",
     parameters: { type: "object", properties: {} },
     dangerous: false,
     async run() {
@@ -204,12 +445,15 @@ const TOOLS = [
         ok: true,
         output: JSON.stringify({
           platform: process.platform,
+          release: os.release(),
           arch: process.arch,
           hostname: os.hostname(),
           user: os.userInfo().username,
           home: HOME,
+          cwd: process.cwd(),
           node: process.version,
           electron: process.versions.electron,
+          now: new Date().toISOString(),
         }, null, 2),
       };
     },

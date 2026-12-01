@@ -119,6 +119,11 @@ function describeTool(tc) {
   const args = tc.args || {};
   if (tc.name === "run_command") return `Executar no terminal: ${args.command}${args.cwd ? ` (em ${args.cwd})` : ""}`;
   if (tc.name === "write_file") return `Escrever arquivo: ${args.path}${args.append ? " (acrescentar)" : ""}`;
+  if (tc.name === "edit_file") return `Editar arquivo: ${args.path}`;
+  if (tc.name === "delete_path") return `Excluir: ${args.path}`;
+  if (tc.name === "move_path") return `Mover: ${args.from} -> ${args.to}`;
+  if (tc.name === "make_directory") return `Criar pasta: ${args.path}`;
+  if (tc.name === "write_clipboard") return `Escrever na área de transferência (${String(args.text ?? "").length} caracteres)`;
   if (tc.name === "open_app") return `Abrir aplicativo: ${args.name}`;
   if (tc.name === "send_keys") return `Enviar teclas: ${args.keys}`;
   return `${tc.name}(${JSON.stringify(args).slice(0, 200)})`;
@@ -137,10 +142,17 @@ async function runAgent(request, sender, config, signal) {
 
   const systemBase = request.system?.trim() || "";
   const agentSystem = (systemBase ? systemBase + "\n\n" : "") +
-    "Você é o Epaminondas em MODO AGENTE: tem acesso a ferramentas para controlar o computador do usuário (terminal, arquivos, aplicativos, teclas). " +
-    "Use as ferramentas quando necessário para cumprir o pedido. Explique brevemente o que vai fazer antes de agir. " +
-    "Responda em português. Ações perigosas (comandos, escrita de arquivo, abrir apps, teclas) pedem confirmação ao usuário automaticamente. " +
-    "Se uma ferramenta falhar, tente alternativas ou explique o problema.";
+    "Você é o Epaminondas em MODO AGENTE. Você pode controlar o computador do usuário através de ferramentas.\n\n" +
+    "Ferramentas disponíveis: run_command (PowerShell no Windows/bash no Linux/macOS), read_file, write_file, edit_file, list_directory, find_files, search_text, delete_path, move_path, make_directory, read_clipboard, write_clipboard, open_url, open_app, send_keys (Windows), get_system_info.\n\n" +
+    "Como agir:\n" +
+    "- Entenda o pedido e execute com ferramentas, sem pedir ao usuário passos que você mesmo pode fazer.\n" +
+    "- Para tarefas no PC, prefira run_command quando for mais eficiente (git, npm, python, processos, arquivos, apps, configurações).\n" +
+    "- Antes de editar arquivos, leia-os. Use edit_file para mudanças pequenas e write_file para arquivos novos ou reescritas completas.\n" +
+    "- Verifique o resultado depois de ações importantes.\n" +
+    "- Seja claro e objetivo. Explique brevemente o que está fazendo.\n" +
+    "- Ações perigosas pedem confirmação automática; quando pedir, descreva bem o que será feito.\n" +
+    "- Se uma ferramenta falhar, leia o erro e tente outra abordagem.\n" +
+    "- Responda em português salvo pedido diferente.";
 
   const messages = [
     { role: "system", content: agentSystem },
@@ -158,6 +170,7 @@ async function runAgent(request, sender, config, signal) {
         messages: messages.filter((m) => m.role !== "system"),
         system: messages.find((m) => m.role === "system")?.content || "",
         temperature: request.temperature,
+        maxTokens: request.maxTokens,
         tools: tools.listTools(),
         config,
         signal,
