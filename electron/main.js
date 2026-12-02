@@ -158,6 +158,7 @@ async function runAgent(request, sender, config, signal) {
     "- Ações perigosas pedem confirmação automática; quando pedir, descreva bem o que será feito.\n" +
     "- Se uma ferramenta falhar, leia o erro e tente outra abordagem.\n" +
     "- Use change_directory para mudar o diretório de trabalho persistente entre comandos.\n" +
+    "- Se o pedido for sobre música (teoria, licks, melodias, composição, instrumentos, partituras, DAWs), atue também como agente de música: use run_command para abrir/editar arquivos de partitura ou softwares de música (ex.: Guitar Pro, MuseScore, Audacity, Reaper) e oriente/ajuste conforme necessário.\n" +
     "- Responda em português salvo pedido diferente.";
 
   const messages = [
