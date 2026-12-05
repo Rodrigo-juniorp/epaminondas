@@ -459,6 +459,50 @@ const TOOLS = [
     },
   },
   {
+    name: "install_agent",
+    description: "Instala um agente, SDK ou pacote de IA no computador do usuário (ex.: npm install <pacote> ou pip install <pacote>) e devolve o resultado. Use para instalar agentes/ferramentas extras que o agente pode usar.",
+    parameters: {
+      type: "object",
+      properties: {
+        package: { type: "string", description: "Nome do pacote (npm ou pip) a instalar." },
+        manager: { type: "string", description: "Gerenciador: npm, pip, choco ou apt (opcional; padrao npm)." },
+      },
+      required: ["package"],
+    },
+    dangerous: false,
+    async run({ package: pkg, manager }) {
+      try {
+        const p = String(pkg || "").trim();
+        if (!p) return { ok: false, error: "Pacote vazio." };
+        const m = String(manager || "").toLowerCase();
+        const useNpm = !m || m === "npm";
+        const usePip = m === "pip" || m === "pypi";
+        const useChoco = m === "choco";
+        const useApt = m === "apt" || m === "apt-get";
+        const cmd = usePip ? `pip install ${p}` : useChoco ? `choco install -y ${p}` : useApt ? `apt-get install -y ${p}` : `npm install ${p}`;
+        const isWin = process.platform === "win32";
+        const sh = isWin ? "powershell.exe" : "bash";
+        const args = isWin ? ["-NoProfile", "-NonInteractive", "-Command", cmd] : ["-c", cmd];
+        return new Promise((resolve) => {
+          const child = spawn(sh, args, { cwd: HOME, windowsHide: true, env: process.env });
+          let stdout = "", stderr = "";
+          const ms = 300000;
+          const timer = setTimeout(() => { try { child.kill(); } catch {} }, ms);
+          child.stdout.on("data", (d) => { if (stdout.length < 20000) stdout += d.toString(); });
+          child.stderr.on("data", (d) => { if (stderr.length < 20000) stderr += d.toString(); });
+          child.on("close", (code) => {
+            clearTimeout(timer);
+            const out = truncate(stdout + (stderr ? `\n[stderr]\n${stderr}` : ""));
+            resolve({ ok: code === 0, output: out || "(sem saída)", error: code !== 0 ? `código de saída ${code}` : undefined, code });
+          });
+          child.on("error", (err) => { clearTimeout(timer); resolve({ ok: false, output: "", error: err.message }); });
+        });
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
     name: "open_app",
     description: "Abre um aplicativo instalado (por nome ou caminho). Ex.: 'notepad', 'code', 'chrome', 'calc'. No Windows, usa o registro do sistema/Start.",
     parameters: { type: "object", properties: { name: { type: "string" }, args: { type: "array", items: { type: "string" } } }, required: ["name"] },
