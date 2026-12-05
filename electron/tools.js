@@ -11,6 +11,8 @@ const fssync = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { app, shell, clipboard } = require("electron");
+const https = require("node:https");
+const http = require("node:http");
 
 const HOME = os.homedir();
 
@@ -405,6 +407,52 @@ const TOOLS = [
         if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, error: "Apenas http/https." };
         await shell.openExternal(u.toString());
         return { ok: true, output: `Abri no navegador: ${u.toString()}` };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
+    name: "fetch_url",
+    description: "Busca o conteúdo textual de uma página web (http/https) e devolve o texto (HTML convertido para texto simples). Use SEMPRE que o usuário enviar um link para o agente 'ver' o que a página é (ex.: identificar música por link antes de compor mistura) e para coletar informações das músicas enviadas.",
+    parameters: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "URL http/https da página." },
+      },
+      required: ["url"],
+    },
+    dangerous: false,
+    async run({ url }) {
+      try {
+        const u = new URL(String(url));
+        if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, error: "Apenas http/https." };
+        const mod = u.protocol === "https:" ? https : http;
+        const body = await new Promise((resolve) => {
+          let data = "";
+          const req = mod.get(u.toString(), { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36", "Accept": "text/html,application/json,text/plain" } }, (res) => {
+            res.setEncoding("utf8");
+            res.on("data", (d) => { data += d; if (data.length > 30000) { try { res.destroy(); } catch {} } });
+            res.on("end", () => resolve(data));
+            res.on("error", () => resolve(null));
+          });
+          req.on("error", () => resolve(null));
+          req.end();
+        });
+        if (body === null) return { ok: false, error: "Falha ao buscar a URL." };
+        const text = String(body)
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/&nbsp;/gi, " ")
+          .replace(/&amp;/gi, "&")
+          .replace(/&lt;/gi, "<")
+          .replace(/&gt;/gi, ">")
+          .replace(/&quot;/gi, '"')
+          .replace(/&#39;/gi, "'")
+          .replace(/\s+/g, " ")
+          .trim();
+        return { ok: true, output: truncate(text, 12000) };
       } catch (err) {
         return { ok: false, error: err.message };
       }
