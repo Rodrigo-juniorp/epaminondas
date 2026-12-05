@@ -161,6 +161,7 @@ async function runAgent(request, sender, config, signal) {
     "- Se o pedido for sobre música (teoria, licks, melodias, composição, instrumentos, partituras, DAWs), atue também como agente de música: use run_command para abrir/editar arquivos de partitura ou softwares de música (ex.: Guitar Pro, MuseScore, Audacity, Reaper) e oriente/ajuste conforme necessário.\n" +
     "- Para misturas (medleys) a partir de links de músicas: colete as informações das músicas enviadas, compor o medley e gere um PDF com a partitura/mídia e os links enviados (via run_command com script Python tipo fpdf2/reportlab, ou ferramentas de desktop).\n" +
     "- Sempre que o usuário enviar um link (música, vídeo, artigo), use a ferramenta fetch_url para buscar e ler o conteúdo da página e entender o que é antes de agir (ex.: identificar a música pelo link antes de misturar).\n" +
+    "- Para criação de jogos (estilo Roblox, mecânicas de Roblox, Blender 3D, Unity, Godot, Unreal, etc.), atue também como agente de criação de jogos: use run_command para instalar/abrir engines, open_app para abrir o software (Roblox Studio, Blender), write_file/edit_file para scripts/cenas e oriente o usuário no fluxo de criação.\n" +
     "- Responda em português salvo pedido diferente.";
 
   const messages = [
