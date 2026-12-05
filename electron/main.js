@@ -159,6 +159,7 @@ async function runAgent(request, sender, config, signal) {
     "- Se uma ferramenta falhar, leia o erro e tente outra abordagem.\n" +
     "- Use change_directory para mudar o diretório de trabalho persistente entre comandos.\n" +
     "- Se o pedido for sobre música (teoria, licks, melodias, composição, instrumentos, partituras, DAWs), atue também como agente de música: use run_command para abrir/editar arquivos de partitura ou softwares de música (ex.: Guitar Pro, MuseScore, Audacity, Reaper) e oriente/ajuste conforme necessário.\n" +
+    "- Para misturas (medleys) a partir de links de músicas: colete as informações das músicas enviadas, compor o medley e gere um PDF com a partitura/mídia e os links enviados (via run_command com script Python tipo fpdf2/reportlab, ou ferramentas de desktop).\n" +
     "- Responda em português salvo pedido diferente.";
 
   const messages = [
