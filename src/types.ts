@@ -40,6 +40,7 @@ export interface Conversation {
   system: string;
   temperature: number;
   agent: boolean;
+  jailbreak?: boolean;
   messages: Msg[];
 }
 
@@ -118,6 +119,7 @@ export interface ChatStartPayload {
   maxTokens?: number;
   agent?: boolean;
   autoApprove?: boolean;
+  jailbreak?: boolean;
 }
 
 export type ChatEvent =

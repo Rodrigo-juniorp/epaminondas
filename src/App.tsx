@@ -348,6 +348,7 @@ export function App() {
           temperature: conv.temperature,
           agent: conv.agent,
           autoApprove: state.prefs.autoApprove === true,
+          jailbreak: conv.jailbreak === true,
         });
       } catch (err) {
         clearStream(requestId, convId);
@@ -414,6 +415,13 @@ export function App() {
     setState((prev) => ({
       ...prev,
       conversations: prev.conversations.map((c) => (c.id === convId ? { ...c, agent: !c.agent } : c)),
+    }));
+  }, []);
+
+  const toggleJailbreak = useCallback((convId: string) => {
+    setState((prev) => ({
+      ...prev,
+      conversations: prev.conversations.map((c) => (c.id === convId ? { ...c, jailbreak: !c.jailbreak } : c)),
     }));
   }, []);
 
@@ -675,6 +683,16 @@ export function App() {
                 <Sparkles size={14} /> {activeConversation.agent ? "Agente ativo" : "Ativar Agente"}
               </button>
             )}
+            {view === "chat" && activeConversation && (
+              <button
+                type="button"
+                className={`ghost-btn ${activeConversation.jailbreak ? "active" : ""}`}
+                onClick={() => toggleJailbreak(activeConversation.id)}
+                title={activeConversation.jailbreak ? "Modo Jailbreak ativo (clique para desativar)" : "Ativar modo Jailbreak (respostas sem restrições)"}
+              >
+                <Sparkles size={14} /> {activeConversation.jailbreak ? "Jailbreak ativo" : "Modo Jailbreak"}
+              </button>
+            )}
             <div className="view-switch">
               <button
                 type="button"
@@ -723,6 +741,7 @@ export function App() {
             onStop={() => stop(activeConversation.id)}
             onRegenerate={() => regenerate(activeConversation.id)}
             onToggleAgent={() => toggleAgent(activeConversation.id)}
+            onToggleJailbreak={() => toggleJailbreak(activeConversation.id)}
           />
         ) : view === "chat" ? (
           <div className="boot">
