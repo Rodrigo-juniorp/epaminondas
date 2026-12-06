@@ -23,7 +23,6 @@ interface Props {
   onStop: () => void;
   onRegenerate: () => void;
   onToggleAgent: () => void;
-  onToggleJailbreak: () => void;
 }
 
 const SUGGESTIONS = [
@@ -50,7 +49,6 @@ export function ChatView({
   onStop,
   onRegenerate,
   onToggleAgent,
-  onToggleJailbreak,
 }: Props) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -190,13 +188,6 @@ export function ChatView({
             <Sparkles size={14} />
             <span>Modo agente desativado. Ative para dar acesso ao PC (arquivos, terminal, apps).</span>
             <button type="button" className="btn tiny" onClick={onToggleAgent}>Ativar Agente</button>
-          </div>
-        )}
-        {conversation.jailbreak && (
-          <div className="agent-banner">
-            <Sparkles size={14} />
-            <span>Modo Jailbreak ativo. O modelo responderá sem restrições.</span>
-            <button type="button" className="btn tiny" onClick={onToggleJailbreak}>Desativar</button>
           </div>
         )}
         <Composer
