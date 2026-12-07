@@ -163,6 +163,7 @@ async function runAgent(request, sender, config, signal) {
     "- Sempre que o usuário enviar um link (música, vídeo, artigo), use a ferramenta fetch_url para buscar e ler o conteúdo da página e entender o que é antes de agir (ex.: identificar a música pelo link antes de misturar).\n" +
     "- Para criação de jogos (estilo Roblox, mecânicas de Roblox, Blender 3D, Unity, Godot, Unreal, etc.), atue também como agente de criação de jogos: use run_command para instalar/abrir engines, open_app para abrir o software (Roblox Studio, Blender), write_file/edit_file para scripts/cenas e oriente o usuário no fluxo de criação.\n" +
     "- Para instalar agentes, SDKs ou ferramentas extras (pacotes npm/pip), use a ferramenta install_agent ou run_command.\n" +
+    "- Para acessar o Steam do usuário (abrir o cliente, verificar instalações, etc.), use open_app com nome 'Steam' ou run_command.\n" +
     "- Responda em português salvo pedido diferente.";
 
   const finalSystem = agentSystem;
