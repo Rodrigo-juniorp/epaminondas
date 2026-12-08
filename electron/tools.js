@@ -159,7 +159,7 @@ const TOOLS = [
   },
   {
     name: "edit_file",
-    description: "Edita um arquivo existente substituindo um trecho exato (old_string) por outro (new_string). Use para mudanças cirúrgicas. O old_string deve existir no arquivo.",
+    description: "Edita um arquivo existente substituindo um trecho exato (old_string) por outro (new_string), ou substituindo uma linha inteira (line_number + new_line). Use para mudanças cirúrgicas. O old_string deve existir no arquivo. Para trocar uma linha inteira, use line_number + new_line.",
     parameters: {
       type: "object",
       properties: {
@@ -167,14 +167,27 @@ const TOOLS = [
         old_string: { type: "string", description: "Trecho exato a substituir." },
         new_string: { type: "string", description: "Novo trecho." },
         replace_all: { type: "boolean", description: "Se true, substitui todas as ocorrências." },
+        line_number: { type: "number", description: "Número da linha a substituir (1-based). Quando informado com new_line, substitui o conteúdo completo da linha." },
+        new_line: { type: "string", description: "Novo conteúdo da linha inteira (usado com line_number)." },
       },
-      required: ["path", "old_string", "new_string"],
+      required: ["path"],
     },
     dangerous: true,
-    async run({ path: p, old_string, new_string, replace_all }) {
+    async run({ path: p, old_string, new_string, replace_all, line_number, new_line }) {
       try {
         const full = safePath(p);
         const text = await fs.readFile(full, "utf8");
+        if (line_number !== undefined && line_number !== null && new_line !== undefined && new_line !== null) {
+          const ln = Number(line_number);
+          const nl = String(new_line);
+          if (!Number.isFinite(ln) || ln < 1) return { ok: false, error: "line_number inválido. Use um número de linha >= 1." };
+          const arr = text.split(/\r?\n/);
+          const idx = ln - 1;
+          if (idx < 0 || idx >= arr.length) return { ok: false, error: `Linha ${ln} fora do arquivo (total de linhas: ${arr.length}).` };
+          arr[idx] = nl;
+          await fs.writeFile(full, arr.join("\n"), "utf8");
+          return { ok: true, output: `Linha ${ln} substituída em: ${full}` };
+        }
         const oldStr = String(old_string ?? "");
         const newStr = String(new_string ?? "");
         if (oldStr === newStr) return { ok: false, error: "old_string e new_string são iguais." };
@@ -194,7 +207,7 @@ const TOOLS = [
   },
   {
     name: "list_directory",
-    description: "Lista arquivos e pastas de um diretório.",
+    description: "Lista arquivos e pastas de um diretório, com as mais recentes primeiro.",
     parameters: {
       type: "object",
       properties: {
@@ -212,8 +225,9 @@ const TOOLS = [
         async function walk(dir, d, prefix) {
           let entries;
           try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
-          entries.sort((a, b) => a.name.localeCompare(b.name));
-          for (const e of entries.slice(0, 300)) {
+          const stats = await Promise.all(entries.slice(0, 300).map(async (e) => ({ e, s: await fs.stat(path.join(dir, e.name)).catch(() => null) })));
+          stats.sort((x, y) => (y.s?.mtimeMs ?? -1) - (x.s?.mtimeMs ?? -1));
+          for (const { e } of stats) {
             if (lines.length >= 400) return;
             const mark = e.isDirectory() ? "[pasta]" : "[arquivo]";
             lines.push(`${prefix}${mark} ${e.name}`);
@@ -340,6 +354,10 @@ const TOOLS = [
         const src = safePath(from);
         const dst = safePath(to);
         await fs.mkdir(path.dirname(dst), { recursive: true });
+        try {
+          await fs.access(dst);
+          return { ok: false, error: `Destino já existe: ${dst}. Escolha um destino livre ou remova o destino antes de mover.` };
+        } catch { /* destino não existe */ }
         await fs.rename(src, dst);
         return { ok: true, output: `Movido: ${src} -> ${dst}` };
       } catch (err) {
@@ -419,11 +437,12 @@ const TOOLS = [
       type: "object",
       properties: {
         url: { type: "string", description: "URL http/https da página." },
+        query: { type: "string", description: "Terme a buscar na página (opcional; se informado, retorna contexto da ocorrência)." },
       },
       required: ["url"],
     },
     dangerous: false,
-    async run({ url }) {
+    async run({ url, query }) {
       try {
         const u = new URL(String(url));
         if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, error: "Apenas http/https." };
@@ -452,7 +471,20 @@ const TOOLS = [
           .replace(/&#39;/gi, "'")
           .replace(/\s+/g, " ")
           .trim();
-        return { ok: true, output: truncate(text, 12000) };
+        let output = truncate(text, 12000);
+        if (query) {
+          const q = String(query).trim();
+          const hay = text.toLowerCase();
+          const needle = q.toLowerCase();
+          const idx = hay.indexOf(needle);
+          if (idx === -1) {
+            return { ok: true, output: `Nenhuma ocorrência de "${q}" encontrada em ${u.toString()}.` };
+          }
+          const start = Math.max(0, idx - 600);
+          const end = Math.min(text.length, idx + needle.length + 1200);
+          output = `Ocorrência de "${q}" em ${u.toString()} (posição ${idx}):\n${text.slice(start, end)}`;
+        }
+        return { ok: true, output: truncate(output, 12000) };
       } catch (err) {
         return { ok: false, error: err.message };
       }
@@ -503,15 +535,43 @@ const TOOLS = [
     },
   },
   {
+    name: "debug_code",
+    description: "Depura um arquivo de código usando uma mensagem de erro/stack trace. Lê o arquivo e devolve o conteúdo relevante para análise.",
+    parameters: {
+      type: "object",
+      properties: {
+        file: { type: "string", description: "Caminho do arquivo de código." },
+        error: { type: "string", description: "Mensagem de erro ou stack trace." },
+      },
+      required: ["file", "error"],
+    },
+    dangerous: false,
+    async run({ file: f, error }) {
+      try {
+        const full = safePath(f);
+        const stat = await fs.stat(full);
+        if (!stat.isFile()) return { ok: false, error: "Não é um arquivo." };
+        if (stat.size > 5 * 1024 * 1024) return { ok: false, error: "Arquivo maior que 5 MB." };
+        const text = await fs.readFile(full, "utf8");
+        const errText = String(error || "");
+        const out = [`Arquivo: ${full}`, errText ? `Erro/stack:\n${errText}` : "", `Conteúdo:\n${truncate(text, 12000)}`].filter(Boolean).join("\n");
+        return { ok: true, output: out };
+      } catch (err) {
+        return { ok: false, error: err.message };
+      }
+    },
+  },
+  {
     name: "open_app",
     description: "Abre um aplicativo instalado (por nome ou caminho). Ex.: 'notepad', 'code', 'chrome', 'calc'. No Windows, usa o registro do sistema/Start.",
-    parameters: { type: "object", properties: { name: { type: "string" }, args: { type: "array", items: { type: "string" } } }, required: ["name"] },
+    parameters: { type: "object", properties: { name: { type: "string" }, args: { type: "array", items: { type: "string" } }, filePath: { type: "string", description: "Caminho do arquivo a abrir no app (opcional)." } }, required: ["name"] },
     dangerous: true,
-    async run({ name, args }) {
+    async run({ name, args, filePath }) {
       try {
         const a = Array.isArray(args) ? args.map(String) : [];
+        const f = filePath ? String(filePath) : null;
         if (process.platform === "win32") {
-          const child = spawn("cmd.exe", ["/c", "start", "", String(name), ...a], { detached: true, stdio: "ignore", windowsHide: true });
+          const child = spawn("cmd.exe", ["/c", "start", "", String(name), ...(f ? [f] : []), ...a], { detached: true, stdio: "ignore", windowsHide: true });
           child.unref();
         } else if (process.platform === "darwin") {
           const child = spawn("open", ["-a", String(name), ...a], { detached: true, stdio: "ignore" });

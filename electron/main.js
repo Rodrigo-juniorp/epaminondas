@@ -121,7 +121,7 @@ function describeTool(tc) {
   const args = tc.args || {};
   if (tc.name === "run_command") return `Executar no terminal: ${args.command}${args.cwd ? ` (em ${args.cwd})` : ""}`;
   if (tc.name === "write_file") return `Escrever arquivo: ${args.path}${args.append ? " (acrescentar)" : ""}`;
-  if (tc.name === "edit_file") return `Editar arquivo: ${args.path}`;
+  if (tc.name === "edit_file") return `Editar arquivo: ${args.path}${args.line_number ? ` (linha ${args.line_number})` : ""}`;
   if (tc.name === "delete_path") return `Excluir: ${args.path}`;
   if (tc.name === "move_path") return `Mover: ${args.from} -> ${args.to}`;
   if (tc.name === "make_directory") return `Criar pasta: ${args.path}`;
@@ -147,12 +147,14 @@ async function runAgent(request, sender, config, signal) {
   const systemBase = request.system?.trim() || "";
   const agentSystem = (systemBase ? systemBase + "\n\n" : "") +
     "Você é o Epaminondas em MODO AGENTE. Você pode controlar o computador do usuário através de ferramentas.\n\n" +
-    "Ferramentas disponíveis: run_command (PowerShell no Windows/bash no Linux/macOS), read_file, write_file, edit_file, list_directory, find_files, search_text, delete_path, move_path, make_directory, change_directory, read_clipboard, write_clipboard, open_url, open_app, send_keys (Windows), get_system_info.\n\n" +
+    "Ferramentas disponíveis: run_command (PowerShell no Windows/bash no Linux/macOS), read_file, write_file, edit_file, list_directory, find_files, search_text, delete_path, move_path, make_directory, change_directory, read_clipboard, write_clipboard, open_url, fetch_url, open_app, send_keys (Windows), get_system_info, debug_code, install_agent.\n\n" +
     "Diretório de trabalho inicial: " + workingDir + "\n\n" +
     "Como agir:\n" +
     "- Entenda o pedido e execute com ferramentas, sem pedir ao usuário passos que você mesmo pode fazer.\n" +
     "- Para tarefas no PC, prefira run_command quando for mais eficiente (git, npm, python, processos, arquivos, apps, configurações).\n" +
-    "- Antes de editar arquivos, leia-os. Use edit_file para mudanças pequenas e write_file para arquivos novos ou reescritas completas.\n" +
+    "- Antes de editar arquivos, leia-os. Use edit_file para mudanças pequenas e write_file para arquivos novos ou reescritas completas. Para substituir uma linha inteira, use edit_file com line_number + new_line.\n" +
+    "- Para mover arquivos, escolha destino que ainda não exista (a ferramenta move_path recusa sobrescrituras).\n" +
+    "- Para depurar código, use a ferramenta debug_code informando o arquivo e a mensagem de erro/stack.\n" +
     "- Verifique o resultado depois de ações importantes.\n" +
     "- Seja claro e objetivo. Explique brevemente o que está fazendo.\n" +
     "- Ações perigosas pedem confirmação automática; quando pedir, descreva bem o que será feito.\n" +
@@ -160,7 +162,7 @@ async function runAgent(request, sender, config, signal) {
     "- Use change_directory para mudar o diretório de trabalho persistente entre comandos.\n" +
     "- Se o pedido for sobre música (teoria, licks, melodias, composição, instrumentos, partituras, DAWs), atue também como agente de música: use run_command para abrir/editar arquivos de partitura ou softwares de música (ex.: Guitar Pro, MuseScore, Audacity, Reaper) e oriente/ajuste conforme necessário.\n" +
     "- Para misturas (medleys) a partir de links de músicas: colete as informações das músicas enviadas, compor o medley e gere um PDF com a partitura/mídia e os links enviados (via run_command com script Python tipo fpdf2/reportlab, ou ferramentas de desktop).\n" +
-    "- Sempre que o usuário enviar um link (música, vídeo, artigo), use a ferramenta fetch_url para buscar e ler o conteúdo da página e entender o que é antes de agir (ex.: identificar a música pelo link antes de misturar).\n" +
+    "- Sempre que o usuário enviar um link (música, vídeo, artigo), use a ferramenta fetch_url para buscar e ler o conteúdo da página e entender o que é antes de agir (ex.: identificar a música pelo link antes de misturar). Se precisar buscar uma string específica na página, use o parâmetro query da fetch_url.\n" +
     "- Para criação de jogos (estilo Roblox, mecânicas de Roblox, Blender 3D, Unity, Godot, Unreal, etc.), atue também como agente de criação de jogos: use run_command para instalar/abrir engines, open_app para abrir o software (Roblox Studio, Blender), write_file/edit_file para scripts/cenas e oriente o usuário no fluxo de criação.\n" +
     "- Para instalar agentes, SDKs ou ferramentas extras (pacotes npm/pip), use a ferramenta install_agent ou run_command.\n" +
     "- Para acessar o Steam do usuário (abrir o cliente, verificar instalações, etc.), use open_app com nome 'Steam' ou run_command.\n" +
