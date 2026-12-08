@@ -180,7 +180,7 @@ export function Council({
     if (stickToBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [answers, finalAnswer]);
+  }, [answers, finalAnswer, phase]);
 
   const handleResultsScroll = useCallback(() => {
     const el = resultsRef.current;
