@@ -3,9 +3,18 @@ const messagesEl = document.getElementById("messages");
 const inputEl = document.getElementById("input");
 const sendBtn = document.getElementById("send");
 const statusEl = document.getElementById("status");
+const autoApproveEl = document.getElementById("autoApprove");
 
 let providerId = "openrouter";
-let model = "";
+let model = "openai/gpt-oss-120b";
+let autoApprove = true;
+let busy = false;
+
+async function loadDefaults() {
+  // Usa o provedor/modelo padrão do app; o usuário pode ajustar no app desktop.
+  providerId = "openrouter";
+  model = "openai/gpt-oss-120b";
+}
 
 async function health() {
   const res = await chrome.runtime.sendMessage({ type: "epa:health" });
@@ -27,45 +36,59 @@ function addMsg(role, text) {
   return div;
 }
 
-async function loadDefaults() {
-  // Tenta pegar o último provider/modelo do app via /health (sem models). Mantém openrouter + modelo padrão.
-  // O usuário pode trocar no app; aqui usamos um modelo público do OpenRouter.
-  model = "openai/gpt-oss-120b";
-}
-
 async function getPageText() {
   const res = await chrome.runtime.sendMessage({ type: "epa:pageText" });
   if (!res?.ok) throw new Error(res?.error || "Falha ao ler a página.");
   return res.data;
 }
 
-async function chat(userText, extraContext) {
+async function agentChat(userText, context) {
+  if (busy) throw new Error("Agente ocupado. Aguarde a resposta anterior.");
+  busy = true;
   sendBtn.disabled = true;
   addMsg("user", userText);
   const thinking = addMsg("assistant", "…");
-  const context = extraContext ? `\n\nContexto da página atual:\n${extraContext}` : "";
   const payload = {
+    requestId: "ext-" + Date.now(),
     providerId,
     model,
-    messages: [{ role: "user", content: userText + context }],
-    system: "Responda em português, de forma clara e objetiva.",
+    messages: [{ role: "user", content: userText + (context ? "\n\n" + context : "") }],
+    system: "Você é o Epaminondas em MODO AGENTE. Você pode controlar o computador do usuário através de ferramentas. Responda em português.",
     temperature: 0.7,
+    maxTokens: 4096,
+    agent: true,
+    autoApprove,
   };
-  const res = await chrome.runtime.sendMessage({ type: "epa:chat", payload });
+  const res = await chrome.runtime.sendMessage({ type: "epa:agentChat", payload });
   thinking.remove();
   if (!res?.ok) {
     addMsg("system", res?.error || "Erro desconhecido.");
   } else {
-    addMsg("assistant", res.data?.text || "(sem resposta)");
+    const data = res.data || {};
+    if (data.aborted) addMsg("system", "Agente abortado.");
+    else if (data.error) addMsg("system", "Erro: " + data.error);
+    else {
+      if (data.text) addMsg("assistant", data.text);
+      const trace = data.toolTrace || [];
+      for (const tc of trace) {
+        if (tc.type === "tool_call") {
+          addMsg("system", "🔧 Ferramenta: " + tc.name + " " + JSON.stringify(tc.args || {}));
+        } else if (tc.type === "tool_result") {
+          addMsg("system", (tc.ok ? "✅ " : "❌ ") + tc.name + ": " + String(tc.output || tc.error || "").slice(0, 800));
+        }
+      }
+      if (data.usage) addMsg("system", "tokens: " + JSON.stringify(data.usage).slice(0, 200));
+    }
   }
+  busy = false;
   sendBtn.disabled = false;
 }
 
-sendBtn.addEventListener("click", () => {
+sendBtn.addEventListener("click", async () => {
   const t = inputEl.value.trim();
-  if (!t) return;
+  if (!t || busy) return;
   inputEl.value = "";
-  chat(t);
+  try { await agentChat(t); } catch (e) { addMsg("system", String(e)); busy = false; sendBtn.disabled = false; }
 });
 
 inputEl.addEventListener("keydown", (e) => {
@@ -78,10 +101,8 @@ inputEl.addEventListener("keydown", (e) => {
 document.getElementById("summarize").addEventListener("click", async () => {
   try {
     const page = await getPageText();
-    chat("Resuma esta página em tópicos curtos.", `Título: ${page.title}\nURL: ${page.url}\n\n${page.text}`);
-  } catch (e) {
-    addMsg("system", String(e));
-  }
+    await agentChat("Resuma esta página em tópicos curtos.", `Título: ${page.title}\nURL: ${page.url}\n\n${page.text}`);
+  } catch (e) { addMsg("system", String(e)); }
 });
 
 document.getElementById("explain").addEventListener("click", async () => {
@@ -93,10 +114,12 @@ document.getElementById("explain").addEventListener("click", async () => {
     });
     if (!sel) { addMsg("system", "Selecione um texto na página primeiro."); return; }
     const page = await getPageText();
-    chat("Explique o texto selecionado de forma didática.", `Seleção: ${sel}\n\nContexto da página: ${page.title}`);
-  } catch (e) {
-    addMsg("system", String(e));
-  }
+    await agentChat("Explique o texto selecionado de forma didática.", `Seleção: ${sel}\n\nContexto da página: ${page.title}`);
+  } catch (e) { addMsg("system", String(e)); }
+});
+
+document.getElementById("autoApprove").addEventListener("change", async () => {
+  autoApprove = document.getElementById("autoApprove").checked;
 });
 
 // pending action vinda do popup

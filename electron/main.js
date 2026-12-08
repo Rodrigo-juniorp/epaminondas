@@ -138,11 +138,12 @@ function formatToolResult(output) {
   return (output.output || "").trim() || "(sem saída)";
 }
 
-async function runAgent(request, sender, config, signal) {
+async function runAgentTurn({ request, config, signal, emit }) {
   const startedAt = Date.now();
   let workingDir = tools.HOME || require("node:os").homedir();
-  sendEvent(sender, { requestId: request.requestId, type: "queued" });
-  sendEvent(sender, { requestId: request.requestId, type: "start", provider: request.providerId, model: request.model });
+
+  emit({ type: "queued" });
+  emit({ type: "start", provider: request.providerId, model: request.model });
 
   const systemBase = request.system?.trim() || "";
   const agentSystem = (systemBase ? systemBase + "\n\n" : "") +
@@ -153,7 +154,7 @@ async function runAgent(request, sender, config, signal) {
     "- Entenda o pedido e execute com ferramentas, sem pedir ao usuário passos que você mesmo pode fazer.\n" +
     "- Para tarefas no PC, prefira run_command quando for mais eficiente (git, npm, python, processos, arquivos, apps, configurações).\n" +
     "- Antes de editar arquivos, leia-os. Use edit_file para mudanças pequenas e write_file para arquivos novos ou reescritas completas. Para substituir uma linha inteira, use edit_file com line_number + new_line.\n" +
-    "- Para mover arquivos, escolha destino que ainda não exista (a ferramenta move_path recusa sobrescrituras).\n" +
+    "- Para mover arquivos, escolha destino que ainda não exista (a ferramenta move_path recusa sobrescritões).\n" +
     "- Para depurar código, use a ferramenta debug_code informando o arquivo e a mensagem de erro/stack.\n" +
     "- Verifique o resultado depois de ações importantes.\n" +
     "- Seja claro e objetivo. Explique brevemente o que está fazendo.\n" +
@@ -193,7 +194,7 @@ async function runAgent(request, sender, config, signal) {
         config,
         signal,
       });
-      if (!result.ok) throw new Error(result.error || "Falha na chamada ao provedor.");
+      if (!result.ok) return { ok: false, error: result.error || "Falha na chamada ao provedor." };
 
       if (Array.isArray(result.toolCalls) && result.toolCalls.length) {
         messages.push({
@@ -205,24 +206,17 @@ async function runAgent(request, sender, config, signal) {
             function: { name: tc.name, arguments: JSON.stringify(tc.args || {}) },
           })),
         });
-        if (result.text) sendEvent(sender, { requestId: request.requestId, type: "delta", text: result.text });
+        if (result.text) emit({ type: "delta", text: result.text });
 
         for (const tc of result.toolCalls) {
-          sendEvent(sender, { requestId: request.requestId, type: "tool_call", id: tc.id, name: tc.name, args: tc.args || {} });
+          emit({ type: "tool_call", id: tc.id, name: tc.name, args: tc.args || {} });
           const tool = tools.getTool(tc.name);
           let output;
           if (!tool) {
             output = { ok: false, error: `Ferramenta desconhecida: ${tc.name}` };
-            sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: false, error: output.error });
+            emit({ type: "tool_result", id: tc.id, name: tc.name, ok: false, error: output.error });
           } else if (tool.dangerous && !request.autoApprove) {
-            sendEvent(sender, {
-              requestId: request.requestId,
-              type: "approval",
-              id: tc.id,
-              name: tc.name,
-              args: tc.args || {},
-              description: describeTool(tc),
-            });
+            emit({ type: "approval", id: tc.id, name: tc.name, args: tc.args || {}, description: describeTool(tc) });
             const approved = await new Promise((resolve) => {
               pendingApprovals.set(`${request.requestId}:${tc.id}`, resolve);
               const t = setTimeout(() => {
@@ -231,21 +225,20 @@ async function runAgent(request, sender, config, signal) {
                   resolve(false);
                 }
               }, 300000);
-              // store timer handle not needed
             });
             if (!approved) {
               output = { ok: false, output: "", error: "Ação cancelada pelo usuário." };
-              sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: false, error: "Cancelado pelo usuário." });
+              emit({ type: "tool_result", id: tc.id, name: tc.name, ok: false, error: "Cancelado pelo usuário." });
             } else {
               const args = { ...(tc.args || {}) };
-            if (tc.name === "run_command" && !args.cwd) args.cwd = workingDir;
-            output = await tool.run(args);
-            if (tc.name === "change_directory" && output && output.ok) {
-              const m = String(output.output || "").match(/Diretório de trabalho: (.+)/);
-              if (m) workingDir = m[1].trim();
-              messages.push({ role: "system", content: `Diretório de trabalho atual: ${workingDir}` });
-            }
-              sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
+              if (tc.name === "run_command" && !args.cwd) args.cwd = workingDir;
+              output = await tool.run(args);
+              if (tc.name === "change_directory" && output && output.ok) {
+                const m = String(output.output || "").match(/Diretório de trabalho: (.+)/);
+                if (m) workingDir = m[1].trim();
+                messages.push({ role: "system", content: `Diretório de trabalho atual: ${workingDir}` });
+              }
+              emit({ type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
             }
           } else {
             const args = { ...(tc.args || {}) };
@@ -256,7 +249,7 @@ async function runAgent(request, sender, config, signal) {
               if (m) workingDir = m[1].trim();
               messages.push({ role: "system", content: `Diretório de trabalho atual: ${workingDir}` });
             }
-            sendEvent(sender, { requestId: request.requestId, type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
+            emit({ type: "tool_result", id: tc.id, name: tc.name, ok: output.ok, output: output.output, error: output.error });
           }
 
           messages.push({
@@ -269,24 +262,25 @@ async function runAgent(request, sender, config, signal) {
         continue;
       }
 
-      if (result.text) sendEvent(sender, { requestId: request.requestId, type: "delta", text: result.text });
-      sendEvent(sender, { requestId: request.requestId, type: "done", usage: result.usage, elapsedMs: Date.now() - startedAt });
-      return;
+      if (result.text) emit({ type: "delta", text: result.text });
+      emit({ type: "done", usage: result.usage, elapsedMs: Date.now() - startedAt });
+      return { ok: true, text: result.text || "", usage: result.usage };
     }
 
-    if (signal.aborted) {
-      sendEvent(sender, { requestId: request.requestId, type: "aborted" });
-      return;
-    }
-    sendEvent(sender, { requestId: request.requestId, type: "error", message: "O agente atingiu o limite de 25 passos e foi interrompido." });
+    if (signal.aborted) return { ok: false, aborted: true };
+    return { ok: false, error: "O agente atingiu o limite de 25 passos e foi interrompido." };
   } catch (err) {
-    if (signal.aborted) {
-      sendEvent(sender, { requestId: request.requestId, type: "aborted" });
-      return;
-    }
-    sendEvent(sender, { requestId: request.requestId, type: "error", message: err?.message || "Erro no agente." });
+    if (signal.aborted) return { ok: false, aborted: true };
+    return { ok: false, error: err?.message || "Erro no agente." };
   }
 }
+
+async function runAgent(request, sender, config, signal) {
+  const result = await runAgentTurn({ request, config, signal, emit: (evt) => sendEvent(sender, { requestId: request.requestId, ...evt }) });
+  if (result.aborted) sendEvent(sender, { requestId: request.requestId, type: "aborted" });
+  else if (result.error) sendEvent(sender, { requestId: request.requestId, type: "error", message: result.error });
+}
+
 
 // ---------------------------------------------------------------------------
 // IPC
@@ -505,6 +499,48 @@ function startLocalServer() {
               config,
             });
             send(200, { ok: result.ok, text: result.text, toolCalls: result.toolCalls, error: result.error, usage: result.usage });
+          } catch (err) {
+            send(500, { ok: false, error: err?.message || "Erro interno." });
+          }
+        });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/agent/chat") {
+        let raw = "";
+        req.on("data", (c) => (raw += c));
+        req.on("end", async () => {
+          try {
+            const payload = JSON.parse(raw || "{}");
+            const request = normalizeChatRequest({ ...payload, agent: true });
+            const cfg = store.getConfig();
+            const config = { ...cfg, keys: collectKeys(cfg) };
+            const controller = new AbortController();
+            const timeout = AbortSignal.timeout(providers.REQUEST_TIMEOUT_MS);
+            const signal = AbortSignal.any([controller.signal, timeout]);
+            const events = [];
+            const result = await runAgentTurn({ request, config, signal, emit: (evt) => events.push(evt) });
+            const toolTrace = events.filter((e) => e.type === "tool_call" || e.type === "tool_result");
+            if (result.aborted) { send(200, { ok: false, aborted: true, error: "Aborted.", toolTrace }); return; }
+            if (result.error) { send(200, { ok: false, error: result.error, toolTrace, text: "" }); return; }
+            send(200, { ok: true, text: result.text, toolTrace, error: undefined, usage: result.usage });
+          } catch (err) {
+            send(500, { ok: false, error: err?.message || "Erro interno." });
+          }
+        });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/agent/approve") {
+        let raw2 = "";
+        req.on("data", (c) => (raw2 += c));
+        req.on("end", async () => {
+          try {
+            const payload = JSON.parse(raw2 || "{}");
+            const key = `${String(payload.requestId || "")}:${String(payload.toolCallId || "")}`;
+            const resolve = pendingApprovals.get(key);
+            if (!resolve) { send(404, { ok: false, error: "Approval não encontrado." }); return; }
+            pendingApprovals.delete(key);
+            resolve(payload.approved === true);
+            send(200, { ok: true });
           } catch (err) {
             send(500, { ok: false, error: err?.message || "Erro interno." });
           }

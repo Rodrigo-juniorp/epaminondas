@@ -49,6 +49,38 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     })();
     return true;
   }
+  if (msg?.type === "epa:agentChat") {
+    (async () => {
+      try {
+        const res = await fetch(`${SERVER}/agent/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(msg.payload),
+        });
+        const data = await res.json();
+        sendResponse({ ok: res.ok, data });
+      } catch (e) {
+        sendResponse({ ok: false, error: "Não consegui falar com o app Epaminondas. Ele está aberto? " + String(e) });
+      }
+    })();
+    return true;
+  }
+  if (msg?.type === "epa:agentApprove") {
+    (async () => {
+      try {
+        const res = await fetch(`${SERVER}/agent/approve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(msg.payload),
+        });
+        const data = await res.json();
+        sendResponse({ ok: res.ok, data });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e) });
+      }
+    })();
+    return true;
+  }
   if (msg?.type === "epa:health") {
     (async () => {
       try {
