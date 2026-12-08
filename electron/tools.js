@@ -588,14 +588,16 @@ const TOOLS = [
   },
   {
     name: "send_keys",
-    description: "Envia teclas para a janela ativa (Windows). Ex.: '^c' copia, '^v' cola, '%{F4}' fecha janela, '{ENTER}'. Use com cuidado.",
-    parameters: { type: "object", properties: { keys: { type: "string" } }, required: ["keys"] },
+    description: "Envia teclas para a janela ativa (Windows). Ex.: '^c' copia, '^v' cola, '%{F4}' fecha janela, '{ENTER}'. Se text for informado, copia o texto para a área de transferência e cola no conteúdo da janela ativa (envia ^v). Use com cuidado.",
+    parameters: { type: "object", properties: { keys: { type: "string" }, text: { type: "string", description: "Se informado, copia este texto para a área de transferência e cola no conteúdo da janela ativa (envia ^v)." } }, required: ["keys"] },
     dangerous: true,
-    async run({ keys }) {
+    async run({ keys, text }) {
       if (process.platform !== "win32") return { ok: false, error: "send_keys só está implementado no Windows." };
       return new Promise((resolve) => {
-        const ps = spawn("powershell.exe", ["-NoProfile", "-Command",
-          `$wsh = New-Object -ComObject WScript.Shell; Start-Sleep -Milliseconds 300; $wsh.SendKeys('${String(keys).replace(/'/g, "''")}')`], { windowsHide: true });
+        const script = text
+          ? `$wsh = New-Object -ComObject WScript.Shell; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetText('${String(text).replace(/'/g, "''")}'); Start-Sleep -Milliseconds 300; $wsh.SendKeys('^v')`
+          : `$wsh = New-Object -ComObject WScript.Shell; Start-Sleep -Milliseconds 300; $wsh.SendKeys('${String(keys).replace(/'/g, "''")}')`;
+        const ps = spawn("powershell.exe", ["-NoProfile", "-Command", script], { windowsHide: true });
         let err = "";
         ps.stderr.on("data", (d) => (err += d));
         ps.on("close", (code) => resolve({ ok: code === 0, output: code === 0 ? "Teclas enviadas." : "", error: err || undefined }));
@@ -605,25 +607,30 @@ const TOOLS = [
   },
   {
     name: "get_system_info",
-    description: "Retorna informações do sistema: SO, arquitetura, usuário, home, versões.",
-    parameters: { type: "object", properties: {} },
+    description: "Retorna informações do sistema: SO, arquitetura, usuário, home, versões. Aceita o parâmetro opcional 'fields' para retornar apenas os campos desejados (ex.: ['arch', 'home']).",
+    parameters: { type: "object", properties: { fields: { type: "array", items: { type: "string" }, description: "Lista opcional de campos a retornar (ex.: ['arch', 'home']). Se omitido, retorna todos." } } },
     dangerous: false,
-    async run() {
-      return {
-        ok: true,
-        output: JSON.stringify({
-          platform: process.platform,
-          release: os.release(),
-          arch: process.arch,
-          hostname: os.hostname(),
-          user: os.userInfo().username,
-          home: HOME,
-          cwd: process.cwd(),
-          node: process.version,
-          electron: process.versions.electron,
-          now: new Date().toISOString(),
-        }, null, 2),
+    async run({ fields }) {
+      const all = {
+        platform: process.platform,
+        release: os.release(),
+        arch: process.arch,
+        hostname: os.hostname(),
+        user: os.userInfo().username,
+        home: HOME,
+        cwd: process.cwd(),
+        node: process.version,
+        electron: process.versions.electron,
+        now: new Date().toISOString(),
       };
+      if (Array.isArray(fields) && fields.length) {
+        const wanted = new Set(fields.map((f) => String(f).toLowerCase()));
+        const filtered = {};
+        for (const k of Object.keys(all)) if (wanted.has(k)) filtered[k] = all[k];
+        if (!Object.keys(filtered).length) return { ok: false, error: `Nenhum campo válido entre: ${Object.keys(all).join(", ")}.` };
+        return { ok: true, output: JSON.stringify(filtered, null, 2) };
+      }
+      return { ok: true, output: JSON.stringify(all, null, 2) };
     },
   },
 ];
