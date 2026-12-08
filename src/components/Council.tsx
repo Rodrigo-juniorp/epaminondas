@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { ChatEvent, ModelsState, ProviderInfo, Usage } from "../types";
 import { formatTokens, uid } from "../lib/state";
 import { ModelPicker } from "./ModelPicker";
@@ -187,6 +187,32 @@ export function Council({
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickToBottomRef.current = distanceFromBottom < 90;
+  }, []);
+
+  const handleResultsKeyDown = useCallback((e: KeyboardEvent<HTMLDivElement>) => {
+    const el = resultsRef.current;
+    if (!el) return;
+    const scrollByAmt = el.clientHeight * 0.8;
+    if (e.key === "ArrowDown" || e.key === "PageDown") {
+      e.preventDefault();
+      el.scrollBy({ top: scrollByAmt, behavior: "smooth" });
+      return;
+    }
+    if (e.key === "ArrowUp" || e.key === "PageUp") {
+      e.preventDefault();
+      el.scrollBy({ top: -scrollByAmt, behavior: "smooth" });
+      return;
+    }
+    if (e.key === "Home") {
+      e.preventDefault();
+      el.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (e.key === "End") {
+      e.preventDefault();
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      return;
+    }
   }, []);
 
   useEffect(() => {
@@ -491,7 +517,7 @@ export function Council({
       </header>
 
       <div className="council-body">
-        <div className="council-results" ref={resultsRef} onScroll={handleResultsScroll}>
+        <div className="council-results" ref={resultsRef} onScroll={handleResultsScroll} tabIndex={0} onKeyDown={handleResultsKeyDown}>
           {(phase !== "idle" || history.length > 0) ? (
             <div className="messages">
               {phase !== "idle" && (
